@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, type Component } from 'vue'
+import { computed, h, ref, type Component } from 'vue'
 import { VTextField } from 'vuetify/components'
 import { ApiError } from '../../api/error.js'
 import {
@@ -10,6 +10,7 @@ import {
   installVisualViewport,
   vuetify,
 } from '../../test/setup.js'
+import { COLUMN_LAYOUT_COMPACT } from '../ui/column-layout.js'
 import TeamUserList from './TeamUserList.vue'
 import {
   DEFAULT_TEAM_USER_LIST_MESSAGES,
@@ -161,13 +162,14 @@ describe('TeamUserList — 치는 대로 검색(A12)', () => {
     vi.advanceTimersByTime(ms)
     await flushPromises()
   }
-  function pressEnter(isComposing = false) {
+  function pressEnter(isComposing = false, keyCode = 13) {
     document.querySelector('input[name="userId"]')!.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 'Enter',
         bubbles: true,
         cancelable: true,
         isComposing,
+        keyCode,
       }),
     )
   }
@@ -209,6 +211,18 @@ describe('TeamUserList — 치는 대로 검색(A12)', () => {
     expect(lastQuery(load).keyword).toBe('김')
     await wait(300)
     expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('🔴 Safari — 조합을 끝내는 Enter 는 isComposing 이 거짓이어도 keyCode 229 다 — 무시한다', async () => {
+    const load = vi.fn(async () => page([], 0))
+    await setup({ load })
+    await type('김')
+    pressEnter(false, 229)
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(1)
+    await wait(300)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(lastQuery(load).keyword).toBe('김')
   })
 
   it('✕ 로 비우면 바로 — keyword 를 싣지 않는다', async () => {
@@ -524,6 +538,32 @@ describe('TeamUserList — 쪽 나눔(스크롤하면 더)', () => {
     expect(text()).toContain('총 7명')
     expect(moreButton()!.textContent).toContain('6명 남음')
   })
+
+  it('넓은 화면 — 관찰 기준은 목록 칸(스크롤 상자)', async () => {
+    await setup({ load: vi.fn(async () => page(many(1, 2), 5)), pageSize: 2 })
+    expect(io.roots('.team-user-list__more')).toEqual([
+      document.querySelector('.panel-layout__content-inner'),
+    ])
+  })
+
+  it('🔴 좁은 화면 — 목록 칸이 스크롤 상자가 아니므로 관찰 기준을 뷰포트(null)로(A14)', async () => {
+    const compact = ref(false)
+    wrapper = mount(TeamUserList as unknown as Component, {
+      attachTo: document.body,
+      props: { teamNo: 2n, load: vi.fn(async () => page(many(1, 2), 5)), pageSize: 2 },
+      global: {
+        plugins: [vuetify],
+        provide: { [COLUMN_LAYOUT_COMPACT as symbol]: computed(() => compact.value) },
+      },
+    })
+    await flushPromises()
+    expect(io.roots('.team-user-list__more')).toEqual([
+      document.querySelector('.panel-layout__content-inner'),
+    ])
+    compact.value = true
+    await flushPromises()
+    expect(io.roots('.team-user-list__more')).toEqual([null])
+  })
 })
 
 describe('TeamUserList — 실패 · 경합 · reload', () => {
@@ -566,6 +606,42 @@ describe('TeamUserList — 실패 · 경합 · reload', () => {
     await flushPromises()
     first.resolve(page([member(1, '김민준')], 1))
     await flushPromises()
+    expect(rowNames()).toEqual(['다른팀'])
+  })
+
+  it('🔴 버려진 요청의 실패는 처리됨으로 표시하고 상태는 건드리지 않는다 — 전역 토스트가 뜨지 않게', async () => {
+    const stale = apiError(500)
+    const first = deferred<TeamUserPage<Member>>()
+    const load = vi.fn((q: TeamUserQuery) =>
+      q.teamNo === 2n ? first.promise : Promise.resolve(page([member(9, '다른팀')], 1)),
+    )
+    await setup({ load })
+    await wrapper!.setProps({ teamNo: 3n })
+    await flushPromises()
+    first.reject(stale)
+    await flushPromises()
+    expect(stale.handled).toBe(true)
+    expect(text()).not.toContain('인원을 불러오지 못했습니다.')
+    expect(rowNames()).toEqual(['다른팀'])
+  })
+
+  it('🔴 버려진 다음 쪽 요청의 실패도 처리됨으로 표시한다', async () => {
+    const stale = apiError(500)
+    const more = deferred<TeamUserPage<Member>>()
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(page(many(1, 2), 5))
+      .mockReturnValueOnce(more.promise)
+      .mockResolvedValueOnce(page([member(9, '다른팀')], 1))
+    await setup({ load, pageSize: 2 })
+    io.reveal()
+    await flushPromises()
+    await wrapper!.setProps({ teamNo: 3n })
+    await flushPromises()
+    more.reject(stale)
+    await flushPromises()
+    expect(stale.handled).toBe(true)
+    expect(text()).not.toContain('인원을 더 불러오지 못했습니다')
     expect(rowNames()).toEqual(['다른팀'])
   })
 

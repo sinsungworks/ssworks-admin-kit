@@ -9,6 +9,13 @@ export { default as CardLayout } from './components/ui/CardLayout.vue'
 export { default as PanelLayout } from './components/ui/PanelLayout.vue'
 export { default as ColumnLayout } from './components/ui/ColumnLayout.vue'
 export { default as ColumnPane } from './components/ui/ColumnPane.vue'
+export { default as CompactBackBar } from './components/ui/CompactBackBar.vue'
+export { useCompact, type CompactBreakpoint } from './composables/useCompact.js'
+export {
+  useCompactPane,
+  type CompactPaneOptions,
+  type CompactPaneController,
+} from './composables/useCompactPane.js'
 
 // ── 공용 다이얼로그 · 필드 ─────────────────────────────────────────────
 export { default as BaseDialog } from './components/common/BaseDialog.vue'

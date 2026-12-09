@@ -13,6 +13,7 @@
   } from 'vuetify/components'
   import { ApiError } from '../../api/error.js'
   import { ADMIN_LIST_MAX_PAGE_SIZE } from '../table/data-table.js'
+  import { injectCompact } from '../ui/column-layout.js'
   import PanelLayout from '../ui/PanelLayout.vue'
   import {
     DEFAULT_TEAM_USER_LIST_MESSAGES,
@@ -100,11 +101,16 @@
 
   /** 🔴 목록 위에 직접 보이므로 처리됨으로 표시한다 — 전역 토스트와 두 번 알리지 않는다(3a 규약) */
   function classify(error: unknown): 'forbidden' | 'failed' {
-    if (error instanceof ApiError) {
-      error.handled = true
-      if (error.status === 403) return 'forbidden'
-    }
-    return 'failed'
+    markHandled(error)
+    return error instanceof ApiError && error.status === 403 ? 'forbidden' : 'failed'
+  }
+
+  /**
+   * 🔴 버려진 요청(팀 · 검색어 · 스위치가 그 사이 바뀜)의 실패도 처리됨으로 표시한다 — 치는 대로 검색하면 버려지는 요청이
+   * 흔하고, 그 실패는 사용자가 이미 떠난 검색이라 전역 토스트가 뜨면 안 된다. 상태는 건드리지 않는다.
+   */
+  function markHandled(error: unknown): void {
+    if (error instanceof ApiError) error.handled = true
   }
 
   /** 쪽 사이에 명단이 바뀌어 같은 사람이 다시 오면 버린다 */
@@ -148,7 +154,10 @@
       // 관찰은 교차가 바뀔 때만 알린다 — 다시 불러온 뒤 끝 버튼이 그대로 보이면 이어서 부르도록
       void nextTick(rearm)
     } catch (error) {
-      if (mine !== seq) return
+      if (mine !== seq) {
+        markHandled(error)
+        return
+      }
       items.value = []
       total.value = 0
       page.value = 0
@@ -171,7 +180,10 @@
       settle(result, append(items.value, result.items), page.value + 1)
       rearm()
     } catch (error) {
-      if (mine !== seq) return
+      if (mine !== seq) {
+        markHandled(error)
+        return
+      }
       moreFailed.value = true
       classify(error)
     } finally {
@@ -211,8 +223,9 @@
   }
 
   function onEnter(event: KeyboardEvent): void {
-    // 한글 조합을 끝내는 Enter — 조합 중 입력이 이미 지연을 걸었다
-    if (event.isComposing) return
+    // 한글 조합을 끝내는 Enter — 조합 중 입력이 이미 지연을 걸었다.
+    // 🔴 Safari 는 조합을 끝내는 keydown 의 `isComposing` 이 이미 false 다 — 그때 keyCode 가 229 다
+    if (event.isComposing || event.keyCode === 229) return
     searchNow()
   }
 
@@ -267,9 +280,12 @@
     observer.observe(el)
   }
 
+  /** 좁은 화면이면 목록 칸이 스크롤 상자가 아니다 — 관찰 기준을 뷰포트로(축 UX 스펙 A14) */
+  const compact = injectCompact()
+
   watch(
-    sentinel,
-    (el) => {
+    [sentinel, compact],
+    ([el, isCompact]) => {
       observer?.disconnect()
       observer = null
       if (el == null || typeof IntersectionObserver === 'undefined') return
@@ -277,7 +293,11 @@
         (entries) => {
           if (entries.some((entry) => entry.isIntersecting)) void loadMore()
         },
-        { root: el.closest('.panel-layout__content-inner'), rootMargin: '0px 0px 120px 0px' },
+        {
+          // 🔴 좁은 화면에서 `content-inner` 를 기준으로 두면 늘 「보임」 이라 스크롤하기 전에 다 부른다(3d R14 와 같은 사고)
+          root: isCompact ? null : el.closest('.panel-layout__content-inner'),
+          rootMargin: '0px 0px 120px 0px',
+        },
       )
       observer.observe(el)
     },

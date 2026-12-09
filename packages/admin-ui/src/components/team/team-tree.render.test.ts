@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { h, nextTick, type Component } from 'vue'
+import { computed, h, nextTick, type Component } from 'vue'
 import { VBtn } from 'vuetify/components'
 import { Draggable } from '@he-tree/vue'
 import type { AdminTeamNode } from '@ssworks/admin-shared'
 import { buttonByText, installVisualViewport, vuetify } from '../../test/setup.js'
+import { COLUMN_LAYOUT_COMPACT } from '../ui/column-layout.js'
 import TeamTree from './TeamTree.vue'
 import type { TeamEdit } from './team-tree.js'
 
@@ -911,5 +912,19 @@ describe('TeamTree — 휴지통', () => {
     await setup()
     expect(trash()!.hasAttribute('tabindex')).toBe(false)
     expect(trash()!.querySelectorAll('button, [tabindex]')).toHaveLength(0)
+  })
+
+  it('좁은 화면이면 휴지통이 없다 — 끌기 자리가 없다(§4-2-1 #9)', async () => {
+    wrapper = mount(TeamTree as Component, {
+      attachTo: document.body,
+      props: { nodes: TREE(), canWrite: true, editing: true },
+      global: {
+        plugins: [vuetify],
+        provide: { [COLUMN_LAYOUT_COMPACT as symbol]: computed(() => true) },
+      },
+    })
+    await flushPromises()
+    expect(trash()).toBeUndefined()
+    expect(buttonByText('편집 완료')).toBeDefined()
   })
 })

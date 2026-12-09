@@ -21,6 +21,7 @@
     type AdminTeamNode,
     type TeamPlacement,
   } from '@ssworks/admin-shared'
+  import { injectCompact } from '../ui/column-layout.js'
   import PanelLayout from '../ui/PanelLayout.vue'
   import TeamNameInput from './TeamNameInput.vue'
   import TeamTrash from './TeamTrash.vue'
@@ -482,7 +483,11 @@
   const anyRemovable = computed(() =>
     [...nodeByNo.value.values()].some((node) => allowed(node, 'remove')),
   )
-  const showTrash = computed(() => props.editing && props.draggable && anyRemovable.value)
+  /** 좁은 화면 — 휴지통을 그리지 않는다(§4-2-1 #9) */
+  const compact = injectCompact()
+  const showTrash = computed(
+    () => props.editing && props.draggable && !compact.value && anyRemovable.value,
+  )
 
   const draggedNode = (): AdminTeamNode | null =>
     !dragStarted || dragging == null ? null : (nodeByNo.value.get(dragging.teamNo) ?? null)
