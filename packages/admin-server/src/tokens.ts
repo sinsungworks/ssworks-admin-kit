@@ -50,10 +50,18 @@ export const ADMIN_ACCOUNTS_CONFIG = Symbol('ADMIN_ACCOUNTS_CONFIG')
 export const ADMIN_LEGAL_CONFIG = Symbol('ADMIN_LEGAL_CONFIG')
 
 /**
- * 내부 — IP 접근 제어 모듈이 있다는 표시(값 true, 2f-1 스펙 P3). `AdminIpAccessModule`(전역)이 낸다. 역할 · 사용자 서비스가
- * `@Optional()` 로 받아 잔존 셈이 IP 층을 보게 한다. index 에 내지 않는다.
+ * 내부 — IP 접근 제어 모듈이 있다는 표시(값 true, 2f-1 스펙 P3). `AdminIpAccessModule`(전역)이 낸다. 역할 모듈의
+ * `ipAccess.manage` 전권 전용 기동 검사(2g F6)가 `@Optional()` 로 받는다. index 에 내지 않는다. 잔존 셈은 이것이 아니라
+ * `IP_REACHABLE_SUPER_ADMIN` 을 본다(2026-12-09 옵션 스펙 O4).
  */
 export const IP_ACCESS_ENABLED = Symbol('IP_ACCESS_ENABLED')
+
+/**
+ * 내부 — IP 를 아는 전권자 잔존을 켰는가(값 = 옵션 `ipAccess.requireReachableSuperAdmin`, 기본 false — 2026-12-09 옵션 스펙
+ * O4). `AdminIpAccessModule`(전역)이 해석된 IP 설정에서 낸다. 역할 · 사용자 서비스가 `@Optional()` 로 받아 잔존 셈이 IP 층을
+ * 보게 한다 — IP 모듈이 없으면 토큰도 없어 IP 를 모르는 셈이다. index 에 내지 않는다.
+ */
+export const IP_REACHABLE_SUPER_ADMIN = Symbol('IP_REACHABLE_SUPER_ADMIN')
 
 /** 내부 — 해석된 IP 설정(`ResolvedIpAccessConfig` — reauth · clientIp). `AdminIpAccessModule` 이 코어 옵션으로 만든다(2f-1) */
 export const ADMIN_IP_ACCESS_CONFIG = Symbol('ADMIN_IP_ACCESS_CONFIG')

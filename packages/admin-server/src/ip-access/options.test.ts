@@ -38,13 +38,36 @@ describe('resolveIpAccessConfig — ipAccess', () => {
     expect(config.extraScopes.get('apiKey')?.target).toBe(target)
   })
 
+  it('IP 를 아는 전권자 잔존 — 기본 꺼짐 · 켜면 true(2026-12-09 옵션 스펙 O1)', () => {
+    expect(resolveIpAccessConfig({}).requireReachableSuperAdmin).toBe(false)
+    expect(resolve({}).requireReachableSuperAdmin).toBe(false)
+    expect(resolve({ requireReachableSuperAdmin: false }).requireReachableSuperAdmin).toBe(false)
+    expect(resolve({ requireReachableSuperAdmin: true }).requireReachableSuperAdmin).toBe(true)
+    // 확장 범위와 함께 써도 서로 건드리지 않는다
+    const both = resolve({
+      requireReachableSuperAdmin: true,
+      extraScopes: [{ type: 'apiKey', target }],
+    })
+    expect(both.requireReachableSuperAdmin).toBe(true)
+    expect([...both.extraScopes.keys()]).toEqual(['apiKey'])
+  })
+
   it('빈 extraScopes 는 지금과 같다', () => {
     expect(resolve({ extraScopes: [] }).extraScopes.size).toBe(0)
     expect(resolve({}).extraScopes.size).toBe(0)
   })
 
   it.each<[string, unknown, string]>([
-    ['객체가 아님', 'shippingToken', 'ipAccess 는 { extraScopes } 객체여야 한다'],
+    [
+      '객체가 아님',
+      'shippingToken',
+      'ipAccess 는 { extraScopes, requireReachableSuperAdmin } 객체여야 한다',
+    ],
+    [
+      'requireReachableSuperAdmin 가 boolean 이 아님',
+      { requireReachableSuperAdmin: 'yes' },
+      'ipAccess.requireReachableSuperAdmin 는 true · false 여야 한다',
+    ],
     ['모르는 키', { extra: [] }, 'ipAccess 에 모르는 키: extra'],
     ['배열이 아님', { extraScopes: {} }, 'ipAccess.extraScopes 는 배열이어야 한다'],
     [

@@ -8,9 +8,10 @@ import { ACCOUNT_MESSAGES } from './errors.js'
 // 정본: hangang-home apps/api/src/core/permissions/monotonicity.ts lockSuperAdminGuard · countReachableSuperAdmins ·
 //       assertSuperAdminSurvives
 // 바꾼 점:
-//  - 셈은 재직(resignAt IS NULL) ∧ 역할에 '*'. IP 접근 제어 모듈이 있으면(표시 토큰) 그 위에 적용 층이 global(2f-1 스펙 ② R1 ·
-//    P4 — hangang countReachableSuperAdmins · A1). user · team 층에 묶인 전권자는 "어디서든 로그인해 권한을 되돌린다" 를
-//    보증하지 못한다. CIDR 이 그 사람의 주소를 통과시키는지는 보지 않는다 — "주소로 좁혀졌는가" 만 본다.
+//  - 셈은 재직(resignAt IS NULL) ∧ 역할에 '*'. 옵션 ipAccess.requireReachableSuperAdmin 이 켜졌으면(ipAware) 그 위에 적용
+//    층이 global(2f-1 스펙 ② R1 · P4 — hangang countReachableSuperAdmins · A1 · 2026-12-09 옵션 스펙 O1). user · team 층에
+//    묶인 전권자는 "어디서든 로그인해 권한을 되돌린다" 를 보증하지 못한다. CIDR 이 그 사람의 주소를 통과시키는지는 보지
+//    않는다 — "주소로 좁혀졌는가" 만 본다.
 //  - '*' 판정은 JSON_CONTAINS — hangang 의 LIKE '%"*"%' 는 문자열 매칭이라 '*' 를 품은 키에 오탐한다(2d 스펙 §14 R1-2).
 //  - 잠금 · 잠금 단계 · 전 셈 · 쓰기 · 후 셈 · 판정을 withSuperAdminSurvival 하나로 묶는다 — 부르는 쪽이 순서를 틀리지 않게.
 //  - 셈을 대상 잠금 뒤로 옮겼다(잠금 단계 콜백 — 2d-3 스펙 ① A). hangang 은 센티넬 → 셈 → 대상 잠금이었다 — 셈이 연 읽기
@@ -45,7 +46,9 @@ export async function lockSuperAdminGuard(trx: Transaction<AdminDatabase>): Prom
 }
 
 /**
- * 셈의 갈래(2f-1 스펙 P3 · P4). `ipAware` 는 IP 접근 제어 모듈의 표시 토큰(IP_ACCESS_ENABLED)이 있을 때만 참이다.
+ * 셈의 갈래(2f-1 스펙 P3 · P4 · 2026-12-09 옵션 스펙 O4). `ipAware` 는 옵션 `ipAccess.requireReachableSuperAdmin` 이
+ * 켜졌을 때만 참이다 — 역할 · 사용자 서비스는 토큰 IP_REACHABLE_SUPER_ADMIN(모듈이 없으면 주입되지 않아 false), IP 쓰기는
+ * 해석된 설정에서 읽는다.
  * 🔴 규칙 표의 유무로 가르지 않는다 — 장은 모두 필수라 표는 늘 있다. 모듈을 안 쓰는 소비자가 시드를 지워도 셈이 0 으로
  *    떨어져 잔존이 조용히 꺼지면 안 된다.
  */
@@ -108,7 +111,9 @@ export function assertSuperAdminSurvives(before: number, after: number): void {
 /**
  * 잔존을 줄일 수 있는 쓰기를 감싼다 — 센티넬(첫 문장) → lock() → 전 셈 → write(locked) → 후 셈 → 판정(던지면 롤백)
  * 🔴 호출자는 트랜잭션의 첫 호출로 부른다 — 앞선 SELECT(revision 확인 등)가 읽기 뷰를 먼저 열면 셈이 낡는다
- * 🔴 count 는 부르는 쪽이 정한다 — 역할 · 사용자는 표시 토큰 유무, IP 쓰기는 늘 { ipAware: true }(2f-1 스펙 P3)
+ * 🔴 count 는 부르는 쪽이 정한다 — 역할 · 사용자는 토큰 IP_REACHABLE_SUPER_ADMIN, IP 쓰기는 옵션
+ *    `ipAccess.requireReachableSuperAdmin` 이 켜졌을 때만 이것으로 { ipAware: true }(꺼지면 withSuperAdminGuard — 2026-12-09
+ *    옵션 스펙 O2 · O4. 0.15.0 까지는 2f-1 스펙 P3 대로 IP 모듈이 있으면 늘 켜짐)
  */
 export async function withSuperAdminSurvival<L, T>(
   trx: Transaction<AdminDatabase>,
@@ -121,4 +126,18 @@ export async function withSuperAdminSurvival<L, T>(
   const result = await steps.write(locked)
   assertSuperAdminSurvives(before, await countSuperAdmins(trx, count))
   return result
+}
+
+/**
+ * 셈 없이 가드 행 순서만 — 센티넬(첫 문장) → lock() → write(locked). 잔존을 보지 않지만 다른 잔존 쓰기 · IP 쓰기와 같은
+ * 행에서 줄을 서야 하는 쓰기가 쓴다(IP 쓰기 · `ipAccess.requireReachableSuperAdmin` 꺼짐 — 2026-12-09 옵션 스펙 O2 ①).
+ * 🔴 IP 쓰기의 자기 잠금 판정(쓴 뒤 비잠금 읽기)이 다른 IP 쓰기의 커밋을 보려면 IP 쓰기끼리 가드에서 줄을 서야 한다 — 셈이
+ *    없다고 가드까지 빼면 동시에 각자 통과하는 두 변경이 함께 커밋되어 둘 다 잠긴다(2f-1 §9-2 r2).
+ */
+export async function withSuperAdminGuard<L, T>(
+  trx: Transaction<AdminDatabase>,
+  steps: LockedWrite<L, T>,
+): Promise<T> {
+  await lockSuperAdminGuard(trx)
+  return steps.write(await steps.lock())
 }
