@@ -73,9 +73,20 @@ export function useCompactPane<T extends string>(
     return { query }
   }
 
+  /** 쿼리가 가리키는 칸 — 키가 없으면 첫 칸. 보이는 칸(`pane`)과 다를 수 있다(닿을 수 없는 칸이면 앞 칸이 보인다) */
+  const requested = (): unknown => route.query[key] ?? steps[0]
+
+  /**
+   * 🔴 보이는 칸이 아니라 쿼리와 견준다 — 링크로 닿을 수 없는 칸(?pane=user)에 들어와 앞 칸이 보이는 중에 팀을 고르면
+   *    보이는 칸이 이미 members 라 견주기가 같다고 나와 쿼리가 user 로 남았다(실브라우저 확인 — 축 UX 스펙 §10). 그 기록은
+   *    보이던 칸과 어긋나 있으므로 쌓지 않고 바꿔 끼운다.
+   */
   async function open(step: T): Promise<void> {
-    if (!compact.value || pane.value === step) return
-    await router.push(locationFor(step))
+    if (!compact.value) return
+    const now = requested()
+    if (now === step) return
+    const stale = now !== pane.value
+    await (stale ? router.replace(locationFor(step)) : router.push(locationFor(step)))
   }
 
   async function back(): Promise<void> {

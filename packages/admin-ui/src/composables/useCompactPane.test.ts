@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import {
   parentPane,
@@ -118,6 +118,24 @@ describe('useCompactPane', () => {
     const { pane, router } = await setup('/teams?pane=members')
     const push = vi.spyOn(router, 'push')
     await pane.open('members')
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('🔴 닿을 수 없는 칸으로 들어와 앞 칸이 보이는 중이면 open 은 쿼리를 그 칸으로 바꿔 끼운다(실브라우저 확인)', async () => {
+    const team = ref(false)
+    // 링크로 ?pane=user 에 바로 들어옴 — 고른 팀 · 사람이 없어 첫 칸이 보인다
+    const { pane, router } = await setup('/teams?pane=user', {
+      reachable: (step) => step === 'members' && team.value,
+    })
+    expect(pane.pane.value).toBe('tree')
+    const push = vi.spyOn(router, 'push')
+    // 팀을 고르면 보이는 칸은 members(쿼리 user 는 아직 닿을 수 없어 앞 칸) — 쿼리는 아직 user
+    team.value = true
+    await nextTick()
+    expect(pane.pane.value).toBe('members')
+    await pane.open('members')
+    expect(router.currentRoute.value.fullPath).toBe('/teams?pane=members')
+    // 보이던 칸과 어긋난 기록을 쌓지 않는다 — 뒤로 가기가 같은 칸에 한 번 더 머물지 않게
     expect(push).not.toHaveBeenCalled()
   })
 
