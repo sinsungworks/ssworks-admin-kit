@@ -404,4 +404,9 @@ happy-dom 은 끌기 · 휴지통 · 모양 · 레이아웃을 못 잰다. 패�
 
 ## 10. 구현 중 정정
 
-(구현하며 바뀐 줄을 여기에 적는다.)
+- Task 5 휴지통 — he-tree 의 `before-drag-start` 는 끌기 시작이 아니라 **누르는 순간**(mousedown — `@he-tree/dnd-utils` DragEventService `start`)에 나온다 → 끌지 않고 클릭만 해도 끄는 팀이 남아, 나중에 바깥 파일 · 글자를 휴지통에 놓으면 그 팀의 삭제를 물었다. 휴지통은 네이티브 `dragstart` 가 실제로 난 끌기(`dragStarted`)만 받고, 트리 몸통의 `pointerdown` 캡처가 지난 누름을 잊는다(Task 5).
+- Task 5 휴지통 — `TeamTrash` 의 `dragover` 는 받는 경우에만이 아니라 **늘** `preventDefault` 한다 → 받을 때만 부르면 바깥 파일을 휴지통에 놓을 때 브라우저가 그 파일을 열어 SPA 를 떠난다. 못 받는 끌기는 `dropEffect = 'none'` 으로 금지 커서를 보이고 `drop` 에서 다시 거른다(Task 5).
+- Task 5 후속(Task 4 리뷰) — 팀 이름의 포인터 커서는 편집 모드 밖에서만(루트 클래스 `team-tree--viewing`) · 초안 행의 `before-drag-start` 도 끄는 팀을 비운다(Task 4 리뷰 → Task 5).
+- Task 7 `TeamUserList` — 이미 버린 요청(`mine !== seq`)의 실패에는 `ApiError.handled` 를 표시한다 → 치는 대로 검색은 앞 검색을 흔히 버리는데, 사용자가 이미 떠난 검색의 실패가 전역 토스트로 뜨던 것을 막는다. `keyCode === 229` 의 Enter 도 무시한다 → Safari 는 한글 조합을 끝내는 Enter 에서 `isComposing` 이 거짓이다(Task 7).
+- Task 7 시험 기반 — `installIntersectionObserver().roots(selector?)` 가 관찰 대상 요소로 거른다 → Vuetify 가 자기 IntersectionObserver 를 따로 만든다. `useCompact` 의 resize 시험은 `await nextTick()` 이 필요하다 → Vuetify display 상태가 watchEffect 로 갱신된다(Task 7).
+- Task 1 · 2 · 4 · 6 — 정정할 만한 변경 없음. 브라우저 확인의 정정은 Task 9 가 더한다.
