@@ -3,6 +3,7 @@ import type { AdminTeamNode } from './teams.js'
 import {
   TEAM_BRANCH_MARK,
   TEAM_INDENT_UNIT,
+  beforeTeamNoAfter,
   filterTeamTree,
   findTeamPlacement,
   flattenTeamTree,
@@ -195,9 +196,21 @@ describe('siblingMove — ↑↓ 의 이동 요청', () => {
 describe('moveTargets — 옮기기 선택지', () => {
   it('🔴 자기 · 자기 하위 팀(순환) · 지금 상위 팀을 빼고 조직도 순서 · 들여쓰기로', () => {
     expect(moveTargets(TREE(), 2n)).toEqual([
-      { parentTeamNo: 3n, teamName: '관리본부', title: '└ 관리본부', depth: 1 },
-      { parentTeamNo: 7n, teamName: '인사팀', title: '　└ 인사팀', depth: 2 },
-      { parentTeamNo: 9n, teamName: '시스템 관리', title: '└ 시스템 관리', depth: 1 },
+      {
+        parentTeamNo: 3n,
+        teamName: '관리본부',
+        title: '└ 관리본부',
+        depth: 1,
+        siblings: [{ teamNo: 7n, teamName: '인사팀' }],
+      },
+      { parentTeamNo: 7n, teamName: '인사팀', title: '　└ 인사팀', depth: 2, siblings: [] },
+      {
+        parentTeamNo: 9n,
+        teamName: '시스템 관리',
+        title: '└ 시스템 관리',
+        depth: 1,
+        siblings: [],
+      },
     ])
     expect(moveTargets(TREE(), 5n).map((t) => t.parentTeamNo)).toEqual([1n, 4n, 6n, 3n, 7n, 9n])
   })
@@ -209,13 +222,96 @@ describe('moveTargets — 옮기기 선택지', () => {
 
   it('topLevel 이면 맨 앞에 최상위 — 이미 최상위인 팀에는 없다', () => {
     const targets = moveTargets(TREE(), 5n, { topLevel: true })
-    expect(targets[0]).toEqual({ parentTeamNo: null, teamName: null, title: '최상위', depth: 0 })
+    expect(targets[0]).toEqual({
+      parentTeamNo: null,
+      teamName: null,
+      title: '최상위',
+      depth: 0,
+      siblings: [{ teamNo: 1n, teamName: '한강투자그룹' }],
+    })
     expect(targets).toHaveLength(7)
     expect(moveTargets(TREE(), 1n, { topLevel: true })).toEqual([])
   })
 
   it('없는 번호면 []', () => {
     expect(moveTargets(TREE(), 99n)).toEqual([])
+  })
+})
+
+describe('moveTargets — 형제 · 지금 상위 팀(축 UX 스펙 A10)', () => {
+  it('각 후보에 형제(정렬 순서) — 옮기는 팀 자신은 뺀다', () => {
+    const targets = moveTargets(TREE(), 5n, { includeCurrentParent: true })
+    expect(targets.find((t) => t.parentTeamNo === 2n)!.siblings).toEqual([
+      { teamNo: 4n, teamName: '강남지점' },
+      { teamNo: 6n, teamName: '분당지점' },
+    ])
+    expect(targets.find((t) => t.parentTeamNo === 1n)!.siblings.map((s) => s.teamNo)).toEqual([
+      2n,
+      3n,
+      9n,
+    ])
+  })
+
+  it('includeCurrentParent — 지금 상위 팀을 조직도 순서 제자리에 넣는다', () => {
+    const targets = moveTargets(TREE(), 5n, { includeCurrentParent: true })
+    expect(targets.map((t) => t.parentTeamNo)).toEqual([1n, 2n, 4n, 6n, 3n, 7n, 9n])
+  })
+
+  it('🔴 지금 상위 팀은 canReceive 가 거짓이어도 들어간다 — 다른 팀은 빠진다', () => {
+    const targets = moveTargets(TREE(), 5n, {
+      includeCurrentParent: true,
+      canReceive: (node) => node.teamNo === 3n,
+    })
+    expect(targets.map((t) => t.parentTeamNo)).toEqual([2n, 3n])
+  })
+
+  it('includeCurrentParent 의 최상위 — topLevel 이거나 이미 최상위일 때', () => {
+    const first = (teamNo: bigint, topLevel: boolean) =>
+      moveTargets(TREE(), teamNo, { includeCurrentParent: true, topLevel })[0]?.parentTeamNo
+    expect(first(5n, true)).toBeNull()
+    expect(first(5n, false)).toBe(1n)
+    // 이미 최상위인 팀 — topLevel 이 꺼져도 지금 자리(최상위)가 후보다
+    expect(moveTargets(TREE(), 1n, { includeCurrentParent: true })).toEqual([
+      { parentTeamNo: null, teamName: null, title: '최상위', depth: 0, siblings: [] },
+    ])
+  })
+
+  it('최상위 후보의 형제는 최상위 팀들(자기 빼고)', () => {
+    const forest = [...TREE(), n(8, '외부감사', 1)]
+    expect(moveTargets(forest, 8n, { includeCurrentParent: true })[0]).toEqual({
+      parentTeamNo: null,
+      teamName: null,
+      title: '최상위',
+      depth: 0,
+      siblings: [{ teamNo: 1n, teamName: '한강투자그룹' }],
+    })
+  })
+})
+
+describe('beforeTeamNoAfter — 이동 창의 위치 → 기준 형제(O3)', () => {
+  const siblings = [
+    { teamNo: 4n, teamName: '강남지점' },
+    { teamNo: 6n, teamName: '분당지점' },
+  ]
+
+  it('맨 앞(null) → 첫 형제', () => {
+    expect(beforeTeamNoAfter(siblings, null)).toBe(4n)
+  })
+
+  it('「A 다음」 → A 의 다음 형제', () => {
+    expect(beforeTeamNoAfter(siblings, 4n)).toBe(6n)
+  })
+
+  it('막내 다음 → null(맨 끝)', () => {
+    expect(beforeTeamNoAfter(siblings, 6n)).toBeNull()
+  })
+
+  it('형제가 없으면 맨 앞도 null', () => {
+    expect(beforeTeamNoAfter([], null)).toBeNull()
+  })
+
+  it('🔴 형제 목록에 없는 번호는 던진다 — 킷 화면이 만들지 않는 값(소비자 결함)', () => {
+    expect(() => beforeTeamNoAfter(siblings, 5n)).toThrow('beforeTeamNoAfter')
   })
 })
 

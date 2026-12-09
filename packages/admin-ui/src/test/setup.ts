@@ -30,15 +30,25 @@ export function buttonByText(text: string, root: ParentNode = document.body) {
  * 알린다(`TeamUserList` 의 스크롤하면 더 — 3d 스펙 D16). `beforeEach` 에서 깔고 `afterEach` 에서 `restore()`.
  * 🔴 `globalThis` 에 심는다 — vitest happy-dom 환경은 window 의 값을 전역에 복사해 두므로 window 에만 심으면 안 보인다.
  */
-export function installIntersectionObserver(): { reveal(): void; restore(): void } {
+export function installIntersectionObserver(): {
+  reveal(): void
+  restore(): void
+  /**
+   * 살아 있는 관찰자의 `root` 옵션 — 관찰 기준이 스크롤 상자인가 뷰포트(null)인가.
+   * 🔴 Vuetify 도 자기 관찰자를 만든다 — `selector` 에 맞는 요소를 관찰하는 것만 센다.
+   */
+  roots(selector?: string): (Element | Document | null)[]
+} {
   const observers = new Set<FakeIntersectionObserver>()
 
   class FakeIntersectionObserver {
     readonly targets = new Set<Element>()
     readonly callback: IntersectionObserverCallback
+    readonly options: IntersectionObserverInit | undefined
 
-    constructor(callback: IntersectionObserverCallback) {
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
       this.callback = callback
+      this.options = options
       observers.add(this)
     }
 
@@ -77,6 +87,14 @@ export function installIntersectionObserver(): { reveal(): void; restore(): void
           observer.callback(entries, observer as unknown as IntersectionObserver)
         }
       }
+    },
+    roots(selector) {
+      return [...observers]
+        .filter(
+          (observer) =>
+            selector == null || [...observer.targets].some((target) => target.matches(selector)),
+        )
+        .map((observer) => observer.options?.root ?? null)
     },
     restore() {
       if (original) Object.defineProperty(globalThis, 'IntersectionObserver', original)

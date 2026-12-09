@@ -2,6 +2,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, type Component } from 'vue'
+import { VAutocomplete } from 'vuetify/components'
 import type { AdminTeamNode } from '@ssworks/admin-shared'
 import { ApiError } from '../api/error.js'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
@@ -42,7 +43,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function setup(options: Partial<UseTeamTreeOptions> = {}) {
+async function setup(
+  options: Partial<UseTeamTreeOptions> = {},
+  { editing = true }: { editing?: boolean } = {},
+) {
   wrapper?.unmount()
   let teams!: TeamTreeController
   wrapper = mount(
@@ -59,6 +63,8 @@ async function setup(options: Partial<UseTeamTreeOptions> = {}) {
     }),
     { attachTo: document.body, global: { plugins: [vuetify] } },
   )
+  await flushPromises()
+  if (editing) teams.tree.value.onSetEditing(true)
   await flushPromises()
   return teams
 }
@@ -78,8 +84,6 @@ const apiError = (message: string, code: string, status: number, details?: unkno
 
 const activeDialog = () =>
   document.querySelector<HTMLElement>('.v-overlay--active') ?? document.body
-const button = (label: string) =>
-  document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
 
 async function clickInDialog(text: string) {
   const target = buttonByText(text, activeDialog())
@@ -173,7 +177,6 @@ describe('useTeamTree — 판정', () => {
     expect(teams.tree.value.canAct(pangyo, 'move')).toBe(false)
     expect(teams.tree.value.canAct(pangyo, 'remove')).toBe(false)
     expect(teams.tree.value.canAct(pangyo, 'addChild')).toBe(false)
-    expect(button('「판교지점」 위로')!.disabled).toBe(true)
   })
 
   it('소비자 canAct 를 함께 본다', async () => {
@@ -195,14 +198,71 @@ describe('useTeamTree — 판정', () => {
   })
 })
 
-describe('useTeamTree — ↑↓ · 드래그', () => {
-  it('↑↓ 는 확인 없이 요청 → 재조회 → onDone(move)', async () => {
+describe('useTeamTree — 편집 모드', () => {
+  it('꺼진 채 시작하고 바인딩으로 켜고 끈다', async () => {
+    const teams = await setup({}, { editing: false })
+    expect(teams.editing.value).toBe(false)
+    expect(teams.tree.value.editing).toBe(false)
+    teams.tree.value.onSetEditing(true)
+    expect(teams.editing.value).toBe(true)
+    expect(teams.tree.value.editing).toBe(true)
+    teams.tree.value.onSetEditing(false)
+    expect(teams.tree.value.editing).toBe(false)
+  })
+
+  it('🔴 쓸 수 없으면 켜지지 않고, 바깥에서 켜도 바인딩은 거짓이다(fail-closed)', async () => {
+    const teams = await setup({ canWrite: () => false }, { editing: false })
+    teams.tree.value.onSetEditing(true)
+    expect(teams.editing.value).toBe(false)
+    teams.editing.value = true
+    expect(teams.tree.value.editing).toBe(false)
+  })
+
+  it('🔴 편집 모드가 아니면 트리에서 오는 쓰기는 요청 없이 끝난다 — 끌기는 원위치(§4-3 #2)', async () => {
+    const move = vi.fn(async () => {})
+    const remove = vi.fn(async () => {})
+    const teams = await setup(
+      { move, remove, rename: vi.fn(), create: vi.fn() },
+      { editing: false },
+    )
+    const before = teams.tree.value.resetKey
+    teams.tree.value.onMove({ teamNo: 5n, parentTeamNo: 2n, beforeTeamNo: 4n }, 'button')
+    teams.tree.value.onMove({ teamNo: 6n, parentTeamNo: 2n, beforeTeamNo: 4n }, 'drag')
+    teams.tree.value.onRemove(4n)
+    teams.tree.value.onReparent(5n)
+    teams.tree.value.onEditStart({ kind: 'rename', teamNo: 5n })
+    await flushPromises()
+    expect(move).not.toHaveBeenCalled()
+    expect(remove).not.toHaveBeenCalled()
+    expect(document.querySelector('.v-overlay--active')).toBeNull()
+    expect(teams.moveDialog.value.modelValue).toBe(false)
+    expect(teams.tree.value.edit).toBeNull()
+    expect(teams.tree.value.resetKey).toBe(before + 1)
+  })
+
+  it('🔴 [편집 완료] 는 열린 입력칸을 건드리지 않는다 — 바깥 누르기 저장은 그대로 된다(A4)', async () => {
+    const rename = vi.fn(async () => {})
+    const teams = await setup({ rename })
+    teams.tree.value.onEditStart({ kind: 'rename', teamNo: 5n })
+    teams.tree.value.onEditInput('판교센터')
+    teams.tree.value.onSetEditing(false)
+    expect(teams.tree.value.edit).not.toBeNull()
+    teams.tree.value.onEditCommit('blur')
+    await flushPromises()
+    expect(rename).toHaveBeenCalledWith(5n, { teamName: '판교센터' })
+    expect(teams.tree.value.edit).toBeNull()
+  })
+})
+
+describe('useTeamTree — 순서 · 끌기', () => {
+  it('⋮ 위로 · 아래로(button)는 확인 없이 요청 → 재조회 → onDone(move)', async () => {
     const load = vi.fn(async () => TREE())
     const move = vi.fn(async () => {})
     const onDone = vi.fn()
-    await setup({ load, move, onDone })
-    button('「판교지점」 위로')!.click()
+    const teams = await setup({ load, move, onDone })
+    teams.tree.value.onMove({ teamNo: 5n, parentTeamNo: 2n, beforeTeamNo: 4n }, 'button')
     await flushPromises()
+    expect(document.querySelector('.v-overlay--active')).toBeNull()
     expect(move).toHaveBeenCalledWith({ teamNo: 5n, parentTeamNo: 2n, beforeTeamNo: 4n })
     expect(load).toHaveBeenCalledTimes(2)
     expect(onDone).toHaveBeenCalledWith({
@@ -219,36 +279,46 @@ describe('useTeamTree — ↑↓ · 드래그', () => {
       throw apiError('잠금 경합', 'ERR_COMMON_CONFLICT', 409)
     })
     const onDone = vi.fn()
-    await setup({ load, move, onDone })
-    button('「판교지점」 위로')!.click()
+    const teams = await setup({ load, move, onDone })
+    teams.tree.value.onMove({ teamNo: 5n, parentTeamNo: 2n, beforeTeamNo: 4n }, 'button')
     await flushPromises()
     expect(load).toHaveBeenCalledTimes(2)
     expect(onDone).not.toHaveBeenCalled()
   })
 
-  it('드래그 · 같은 상위 팀 — 확인 없이 요청', async () => {
+  it('🔴 끌기는 같은 상위 팀 안이라도 확인한다 — 확정하면 요청 → onDone(move)(A7)', async () => {
     const move = vi.fn(async () => {})
     const onDone = vi.fn()
     const teams = await setup({ move, onDone })
     teams.tree.value.onMove({ teamNo: 6n, parentTeamNo: 2n, beforeTeamNo: 4n }, 'drag')
     await flushPromises()
-    expect(document.querySelector('.v-overlay--active')).toBeNull()
+    expect(activeDialog().textContent).toContain('팀 이동')
+    expect(activeDialog().textContent).toContain(
+      '「분당지점」 팀을 「영업본부」 아래로 옮깁니다. 하위 팀과 소속 인원이 함께 이동합니다.',
+    )
+    expect(move).not.toHaveBeenCalled()
+    await clickInDialog('이동')
     expect(move).toHaveBeenCalledWith({ teamNo: 6n, parentTeamNo: 2n, beforeTeamNo: 4n })
-    expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ action: 'move', teamNo: 6n }))
+    expect(onDone).toHaveBeenCalledWith({
+      action: 'move',
+      teamNo: 6n,
+      teamName: '분당지점',
+      message: '「분당지점」의 순서를 바꿨습니다.',
+    })
   })
 
-  it('드래그 · 다른 상위 팀 — 확인 문구 → 확인하면 요청 → onDone(reparent)', async () => {
+  it('끌기 · 다른 상위 팀 — 확인 문구 → 확정하면 요청 → onDone(reparent)', async () => {
     const move = vi.fn(async () => {})
     const onDone = vi.fn()
     const teams = await setup({ move, onDone, create: vi.fn() })
     teams.tree.value.onMove({ teamNo: 5n, parentTeamNo: 3n, beforeTeamNo: null }, 'drag')
     await flushPromises()
     expect(activeDialog().textContent).toContain(
-      '「판교지점」을(를) 「관리본부」 아래로 옮깁니다. 하위 팀과 소속 인원이 함께 옮겨집니다.',
+      '「판교지점」 팀을 「관리본부」 아래로 옮깁니다. 하위 팀과 소속 인원이 함께 이동합니다.',
     )
     expect(activeDialog().textContent).toContain('이 작업은 되돌릴 수 있습니다.')
     expect(move).not.toHaveBeenCalled()
-    await clickInDialog('옮기기')
+    await clickInDialog('이동')
     expect(move).toHaveBeenCalledWith({ teamNo: 5n, parentTeamNo: 3n, beforeTeamNo: null })
     expect(onDone).toHaveBeenCalledWith({
       action: 'reparent',
@@ -271,6 +341,20 @@ describe('useTeamTree — ↑↓ · 드래그', () => {
     expect(teams.tree.value.resetKey).toBe(before + 1)
   })
 
+  it('🔴 확인 창이 어떤 길로든 닫히면 원위치다 — update:modelValue(false)(A8)', async () => {
+    const load = vi.fn(async () => TREE())
+    const move = vi.fn(async () => {})
+    const teams = await setup({ load, move })
+    const before = teams.tree.value.resetKey
+    teams.tree.value.onMove({ teamNo: 6n, parentTeamNo: 2n, beforeTeamNo: 4n }, 'drag')
+    await flushPromises()
+    teams.confirmDialog.value['onUpdate:modelValue'](false)
+    await flushPromises()
+    expect(move).not.toHaveBeenCalled()
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(teams.tree.value.resetKey).toBe(before + 1)
+  })
+
   it('🔴 드래그가 성공했는데 재조회가 실패하면 resetKey 를 올려 트리를 판정 기준에 맞춘다', async () => {
     const load = vi.fn().mockResolvedValueOnce(TREE()).mockRejectedValueOnce(new Error('네트워크'))
     const move = vi.fn(async () => {})
@@ -278,7 +362,7 @@ describe('useTeamTree — ↑↓ · 드래그', () => {
     const before = teams.tree.value.resetKey
     teams.tree.value.onMove({ teamNo: 5n, parentTeamNo: 3n, beforeTeamNo: null }, 'drag')
     await flushPromises()
-    await clickInDialog('옮기기')
+    await clickInDialog('이동')
     expect(move).toHaveBeenCalledTimes(1)
     expect(teams.tree.value.loadFailed).toBe(true)
     expect(teams.tree.value.resetKey).toBe(before + 1)
@@ -293,21 +377,49 @@ describe('useTeamTree — ↑↓ · 드래그', () => {
     const before = teams.tree.value.resetKey
     teams.tree.value.onMove({ teamNo: 6n, parentTeamNo: 2n, beforeTeamNo: 4n }, 'drag')
     await flushPromises()
+    await clickInDialog('이동')
     expect(teams.tree.value.resetKey).toBe(before + 1)
     expect(load).toHaveBeenCalledTimes(2)
   })
 })
 
-describe('useTeamTree — 옮기기 대화상자', () => {
-  it('메뉴의 옮기기가 대화상자를 열고 선택지를 낸다', async () => {
+describe('useTeamTree — 이동 창', () => {
+  it('「다른 팀 아래로 이동…」 이 창을 연다 — 지금 상위 팀을 포함한 후보 · 지금 자리', async () => {
     const teams = await setup({ move: vi.fn(), create: vi.fn() })
     teams.tree.value.onReparent(5n)
     expect(teams.moveDialog.value.modelValue).toBe(true)
     expect(teams.moveDialog.value.teamName).toBe('판교지점')
-    expect(teams.moveDialog.value.targets.map((t) => t.parentTeamNo)).toEqual([1n, 4n, 6n, 3n, 7n])
+    expect(teams.moveDialog.value.targets.map((t) => t.parentTeamNo)).toEqual([
+      1n,
+      2n,
+      4n,
+      6n,
+      3n,
+      7n,
+    ])
+    expect(teams.moveDialog.value.current).toEqual({ parentTeamNo: 2n, beforeTeamNo: 6n })
   })
 
-  it('🔴 옮기던 팀이 재조회로 사라지면 대화상자가 닫힌다', async () => {
+  it('🔴 지금 상위 팀은 하위 팀 추가가 막혀도 후보다 — 다른 팀은 빠진다(A10)', async () => {
+    const teams = await setup({
+      move: vi.fn(),
+      create: vi.fn(),
+      canAct: (team, action) =>
+        !(action === 'addChild' && (team.teamNo === 2n || team.teamNo === 3n)),
+    })
+    teams.tree.value.onReparent(5n)
+    const parents = teams.moveDialog.value.targets.map((t) => t.parentTeamNo)
+    expect(parents).toContain(2n)
+    expect(parents).not.toContain(3n)
+  })
+
+  it('만들기 어댑터가 없으면 받을 수 있는 곳은 지금 상위 팀뿐이다(addChild ↔ create)', async () => {
+    const teams = await setup({ move: vi.fn() })
+    teams.tree.value.onReparent(5n)
+    expect(teams.moveDialog.value.targets.map((t) => t.parentTeamNo)).toEqual([2n])
+  })
+
+  it('🔴 옮기던 팀이 재조회로 사라지면 창이 닫힌다', async () => {
     const load = vi.fn().mockResolvedValueOnce(TREE()).mockResolvedValueOnce(WITHOUT_SALES())
     const teams = await setup({ load, move: vi.fn(), create: vi.fn() })
     teams.tree.value.onReparent(5n)
@@ -317,20 +429,39 @@ describe('useTeamTree — 옮기기 대화상자', () => {
     expect(teams.moveDialog.value.modelValue).toBe(false)
   })
 
-  it('고르면 맨 끝으로 요청 → 닫기 → 재조회 → onDone(reparent)', async () => {
+  it('다른 상위 팀 — 고른 자리로 요청 → 닫기 → 재조회 → onDone(reparent)', async () => {
     const load = vi.fn(async () => TREE())
     const move = vi.fn(async () => {})
     const onDone = vi.fn()
     const teams = await setup({ load, move, onDone, create: vi.fn() })
     teams.tree.value.onReparent(5n)
-    teams.moveDialog.value.onConfirm(3n)
+    teams.moveDialog.value.onConfirm({ parentTeamNo: 3n, beforeTeamNo: 7n })
     await flushPromises()
-    expect(move).toHaveBeenCalledWith({ teamNo: 5n, parentTeamNo: 3n, beforeTeamNo: null })
+    expect(move).toHaveBeenCalledWith({ teamNo: 5n, parentTeamNo: 3n, beforeTeamNo: 7n })
     expect(teams.moveDialog.value.modelValue).toBe(false)
     expect(load).toHaveBeenCalledTimes(2)
-    expect(onDone).toHaveBeenCalledWith(
-      expect.objectContaining({ message: '「판교지점」을(를) 「관리본부」 아래로 옮겼습니다.' }),
-    )
+    expect(onDone).toHaveBeenCalledWith({
+      action: 'reparent',
+      teamNo: 5n,
+      teamName: '판교지점',
+      message: '「판교지점」을(를) 「관리본부」 아래로 옮겼습니다.',
+    })
+  })
+
+  it('같은 상위 팀 안의 다른 자리 — onDone(move)', async () => {
+    const move = vi.fn(async () => {})
+    const onDone = vi.fn()
+    const teams = await setup({ move, onDone, create: vi.fn() })
+    teams.tree.value.onReparent(5n)
+    teams.moveDialog.value.onConfirm({ parentTeamNo: 2n, beforeTeamNo: 4n })
+    await flushPromises()
+    expect(move).toHaveBeenCalledWith({ teamNo: 5n, parentTeamNo: 2n, beforeTeamNo: 4n })
+    expect(onDone).toHaveBeenCalledWith({
+      action: 'move',
+      teamNo: 5n,
+      teamName: '판교지점',
+      message: '「판교지점」의 순서를 바꿨습니다.',
+    })
   })
 
   it('topLevel 이면 최상위가 맨 앞이고, 고르면 최상위로 옮겼다고 알린다', async () => {
@@ -339,44 +470,55 @@ describe('useTeamTree — 옮기기 대화상자', () => {
     const teams = await setup({ move, onDone, topLevel: true, create: vi.fn(async () => {}) })
     teams.tree.value.onReparent(5n)
     expect(teams.moveDialog.value.targets[0]!.parentTeamNo).toBeNull()
-    teams.moveDialog.value.onConfirm(null)
+    teams.moveDialog.value.onConfirm({ parentTeamNo: null, beforeTeamNo: 1n })
     await flushPromises()
-    expect(move).toHaveBeenCalledWith({ teamNo: 5n, parentTeamNo: null, beforeTeamNo: null })
+    expect(move).toHaveBeenCalledWith({ teamNo: 5n, parentTeamNo: null, beforeTeamNo: 1n })
     expect(onDone).toHaveBeenCalledWith(
-      expect.objectContaining({ message: '「판교지점」을(를) 최상위로 옮겼습니다.' }),
+      expect.objectContaining({
+        action: 'reparent',
+        message: '「판교지점」을(를) 최상위로 옮겼습니다.',
+      }),
     )
   })
 
-  it('canAct(…, addChild) 가 거짓인 팀은 선택지에서 빠진다', async () => {
-    const teams = await setup({
-      move: vi.fn(),
-      create: vi.fn(),
-      canAct: (team, action) => !(team.teamNo === 3n && action === 'addChild'),
-    })
-    teams.tree.value.onReparent(5n)
-    expect(teams.moveDialog.value.targets.map((t) => t.parentTeamNo)).not.toContain(3n)
-  })
-
-  it('선택지에 없는 상위 팀이 오면 요청하지 않는다 — 지금 상위 팀 · topLevel 없는 최상위', async () => {
+  it('🔴 창이 만들지 않는 값 · 지금 자리는 요청하지 않는다', async () => {
     const move = vi.fn(async () => {})
     const teams = await setup({ move, create: vi.fn() })
     teams.tree.value.onReparent(5n)
-    teams.moveDialog.value.onConfirm(2n)
-    teams.moveDialog.value.onConfirm(null)
+    const confirm = teams.moveDialog.value.onConfirm
+    confirm({ parentTeamNo: 2n, beforeTeamNo: 6n }) // 지금 자리
+    confirm({ parentTeamNo: null, beforeTeamNo: 1n }) // topLevel 없는 최상위
+    confirm({ parentTeamNo: 3n, beforeTeamNo: 4n }) // 관리본부 아래가 아닌 기준 형제
+    confirm({ parentTeamNo: 5n, beforeTeamNo: null }) // 자기 자신
     await flushPromises()
     expect(move).not.toHaveBeenCalled()
     expect(teams.moveDialog.value.modelValue).toBe(true)
   })
 
-  it('만들기 어댑터가 없으면 옮겨 받을 팀이 없다 — 받기도 하위 팀 추가(addChild ↔ create)다', async () => {
-    const teams = await setup({ move: vi.fn() })
+  it('편집 모드가 꺼지면 확정해도 요청하지 않는다', async () => {
+    const move = vi.fn(async () => {})
+    const teams = await setup({ move, create: vi.fn() })
     teams.tree.value.onReparent(5n)
-    expect(teams.moveDialog.value.targets).toEqual([])
+    teams.tree.value.onSetEditing(false)
+    teams.moveDialog.value.onConfirm({ parentTeamNo: 3n, beforeTeamNo: null })
+    await flushPromises()
+    expect(move).not.toHaveBeenCalled()
+  })
+
+  it('창에서 상위 팀을 고르고 [이동] — 실제 TeamMoveDialog 와 이어진다', async () => {
+    const move = vi.fn(async () => {})
+    const teams = await setup({ move, create: vi.fn() })
+    teams.tree.value.onReparent(5n)
+    await flushPromises()
+    wrapper!.findComponent(VAutocomplete).vm.$emit('update:modelValue', '3')
+    await flushPromises()
+    await clickInDialog('이동')
+    expect(move).toHaveBeenCalledWith({ teamNo: 5n, parentTeamNo: 3n, beforeTeamNo: 7n })
   })
 })
 
 describe('useTeamTree — 삭제', () => {
-  it('확인(하위 팀 수 · 소속 계정 안내) → 요청 → 재조회 → onDone(remove)', async () => {
+  it('확인(하위 팀 · 소속 인원 안내) → 요청 → 재조회 → onDone(remove)', async () => {
     const load = vi.fn(async () => TREE())
     const remove = vi.fn(async () => {})
     const onDone = vi.fn()
@@ -384,7 +526,7 @@ describe('useTeamTree — 삭제', () => {
     teams.tree.value.onRemove(2n)
     await flushPromises()
     expect(activeDialog().textContent).toContain(
-      '「영업본부」과(와) 그 아래 팀 3개를 함께 지웁니다. 소속 계정이 있으면 지울 수 없습니다.',
+      '「영업본부」 팀과 모든 하위 팀을 삭제하시겠습니까? 소속 인원이 있으면 삭제할 수 없습니다. 먼저 다른 팀으로 옮기세요.',
     )
     await clickInDialog('삭제')
     expect(remove).toHaveBeenCalledWith(2n)
@@ -397,12 +539,12 @@ describe('useTeamTree — 삭제', () => {
     })
   })
 
-  it('하위 팀이 없으면 「…」을(를) 지웁니다', async () => {
+  it('하위 팀이 없으면 「모든 하위 팀」 을 빼고 묻는다(A9)', async () => {
     const teams = await setup({ remove: vi.fn() })
     teams.tree.value.onRemove(4n)
     await flushPromises()
     expect(activeDialog().textContent).toContain(
-      '「강남지점」을(를) 지웁니다. 소속 계정이 있으면 지울 수 없습니다.',
+      '「강남지점」 팀을 삭제하시겠습니까? 소속 인원이 있으면 삭제할 수 없습니다. 먼저 다른 팀으로 옮기세요.',
     )
   })
 
@@ -587,14 +729,19 @@ describe('useTeamTree — 노드 안 입력칸', () => {
     expect(teams.tree.value.edit).toBeNull()
   })
 
-  it('startCreate(null) 은 topLevel 일 때만 최상위 초안을 연다', async () => {
+  it('startCreate 는 입력칸을 열면서 편집 모드를 켠다 — 최상위는 topLevel 일 때만', async () => {
     const create = vi.fn(async () => {})
-    let teams = await setup({ create })
+    let teams = await setup({ create }, { editing: false })
     teams.startCreate(null)
     expect(teams.tree.value.edit).toBeNull()
-    teams = await setup({ create, topLevel: true })
+    expect(teams.editing.value).toBe(false)
+    teams.startCreate(2n)
+    expect(teams.tree.value.edit).toMatchObject({ kind: 'create', parentTeamNo: 2n })
+    expect(teams.editing.value).toBe(true)
+    teams = await setup({ create, topLevel: true }, { editing: false })
     teams.startCreate(null)
     expect(teams.tree.value.edit).toMatchObject({ kind: 'create', parentTeamNo: null })
+    expect(teams.tree.value.editing).toBe(true)
   })
 
   it('저장 순간에 판정이 바뀌었으면 요청 없이 닫는다', async () => {

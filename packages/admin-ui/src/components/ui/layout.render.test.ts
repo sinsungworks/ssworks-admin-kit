@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { vuetify } from '../../test/setup.js'
+import { h } from 'vue'
+import { buttonByText, vuetify } from '../../test/setup.js'
 import CardLayout from './CardLayout.vue'
 import ColumnLayout from './ColumnLayout.vue'
 import ColumnPane from './ColumnPane.vue'
+import CompactBackBar from './CompactBackBar.vue'
 import PanelLayout from './PanelLayout.vue'
 
 // 정본: hangang-home apps/admin/src/components/ui/layout.render.test.ts (divider 단언만 뒤집었다)
@@ -112,5 +114,72 @@ describe('ColumnPane', () => {
         .get('.column-pane')
         .classes(),
     ).toContain('column-pane--scrollable')
+  })
+})
+
+describe('좁은 화면(compact)', () => {
+  /** ColumnLayout > ColumnPane(폭 240) > PanelLayout(scrollable) — 실제 팀 화면 꼴 */
+  const mountColumns = (compact: boolean) =>
+    mount(ColumnLayout, {
+      global,
+      props: { compact, divider: true },
+      slots: {
+        default: () =>
+          h(ColumnPane, { width: '240px', scrollable: true }, () =>
+            h(PanelLayout, { scrollable: true }),
+          ),
+      },
+    })
+
+  it('ColumnLayout — 기본 꺼짐, 켜면 수식 클래스', () => {
+    expect(mountColumns(false).get('.column-layout').classes()).not.toContain(
+      'column-layout--compact',
+    )
+    expect(mountColumns(true).get('.column-layout').classes()).toContain('column-layout--compact')
+  })
+
+  it('🔴 켜면 안의 ColumnPane · PanelLayout 이 정적 흐름 클래스를 받고 ColumnPane 은 폭을 버린다(A13 · A14)', () => {
+    const w = mountColumns(true)
+    expect(w.get('.column-pane').classes()).toContain('column-pane--compact')
+    expect(w.get('.column-pane').attributes('style') ?? '').not.toContain('flex-basis')
+    expect(w.get('.panel-layout').classes()).toContain('panel-layout--compact')
+  })
+
+  it('꺼져 있으면 지금 모양 그대로 — ColumnPane 폭 · 클래스 없음', () => {
+    const w = mountColumns(false)
+    expect(w.get('.column-pane').classes()).not.toContain('column-pane--compact')
+    expect(w.get('.column-pane').attributes('style')).toContain('flex-basis: 240px')
+    expect(w.get('.panel-layout').classes()).not.toContain('panel-layout--compact')
+  })
+
+  it('prop 을 바꾸면 안쪽도 따라간다(provide 는 반응형)', async () => {
+    const w = mountColumns(false)
+    await w.setProps({ compact: true })
+    expect(w.get('.column-pane').classes()).toContain('column-pane--compact')
+    expect(w.get('.panel-layout').classes()).toContain('panel-layout--compact')
+  })
+
+  it('ColumnLayout 밖에서 쓰면 넓은 화면이다 — 기존 사용처는 바뀌지 않는다', () => {
+    expect(mount(PanelLayout, { global }).get('.panel-layout').classes()).not.toContain(
+      'panel-layout--compact',
+    )
+    expect(mount(ColumnPane, { global }).get('.column-pane').classes()).not.toContain(
+      'column-pane--compact',
+    )
+  })
+})
+
+describe('CompactBackBar', () => {
+  it('label 단추 — 누르면 back', async () => {
+    const w = mount(CompactBackBar, {
+      global,
+      props: { label: '팀 목록' },
+      attachTo: document.body,
+    })
+    const button = buttonByText('팀 목록')!
+    expect(button.querySelector('.mdi-arrow-left')).not.toBeNull()
+    button.click()
+    expect(w.emitted('back')).toHaveLength(1)
+    w.unmount()
   })
 })
