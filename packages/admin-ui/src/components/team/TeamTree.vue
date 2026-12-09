@@ -36,16 +36,20 @@
 
   // 팀 트리 — 표시와 이벤트만. 서버를 모른다(조회 · 쓰기 · 확인은 `useTeamTree`).
   //
-  // 정본: hangang-home apps/admin/src/components/org/TeamTree.vue(emit 전용 · 두 겹 잠금 · 선택은 읽기 · 부모 포함 검색)
-  //       + ssworks-axion-admin packages/frontend/src/components/team/TeamTree.vue · TeamTreeNode.vue(he-tree 드래그 ·
-  //       드롭 시점 좌표 · 편집 중 검색 끔 · 입력칸 `@keydown.stop`)
+  // 정본: ssworks-axion-admin packages/frontend/src/components/team/TeamTree.vue · TeamTreeNode.vue · pages/org/team.vue
+  //       (편집 모드 · ⋮ 항목 · 행 모양 · he-tree 드래그 · 편집 중 검색 끔 · 입력칸 `@keydown.stop` — 2026-12-09 사용자 결정:
+  //       팀 UX 정본은 axion) + hangang-home apps/admin/src/components/org/TeamTree.vue(emit 전용 · 두 겹 잠금 · 선택은
+  //       읽기 · 부모 포함 검색)
   // 바꾼 점:
-  //  - VList 평탄화 대신 he-tree `Draggable` 로 그린다(3d ① R1) — 접기 · 펼치기와 `role="tree"` · `aria-level` 이 따라온다.
-  //    드래그는 `draggable` 로 켠다(기본 꺼짐 = hangang 동작: ↑↓ 버튼, 형제 순서만).
-  //  - 만들기 · 이름 바꾸기는 노드 안 입력칸(3d ⑦). 입력칸 상태(`edit`)는 부모가 가진다.
-  //  - 행마다 ↑↓ + ⋮ 메뉴(하위 팀 추가 · 이름 바꾸기 · 옮기기 · 삭제). 접근 이름에 팀 이름을 넣는다 — hangang 은 모든
-  //    행의 버튼이 같은 라벨이었다. `data-team-*` 속성을 버렸다(테스트는 접근 이름 · `aria-level` 로 찾는다).
-  //  - 첫째의 ↑ · 막내의 ↓ 는 비활성(hangang 은 눌러도 아무 일이 없었다).
+  //  - 편집 모드(`editing`)는 부르는 쪽이 가진다(`useTeamTree` — axion 은 페이지가 `editMode` 를 `:edit` · `:selectable`
+  //    둘로 넘겼다). [팀 편집] · [편집 완료] 는 이 컴포넌트가 아래 막대에 그린다(축 UX 스펙 §2-1 ⑤).
+  //  - ⋮ 메뉴는 허용되지 않은 동작의 항목을 뺀다(A5). 이동 셋은 `move`, 삭제는 `remove` 판정으로 따로(⑥). axion 도메인
+  //    (이용 정지 · 전용 팀 · 시스템 칩 · 비활성 사유 부제)은 버렸다 — 칩은 `#badge`, 막기는 `canAct`.
+  //  - 만들기 · 이름 바꾸기는 노드 안 입력칸(3d ⑦). 입력칸 상태(`edit`)는 부모가 가진다 — axion 의 `-1n` 임시 번호를 버렸다.
+  //  - 끌기 확정은 he-tree `change` + 자리 비교다 — 제자리면 아무것도 내지 않는다(D8 · A7. axion 은 `after-drop` 으로
+  //    제자리에도 확인 창을 띄웠다).
+  //  - 행은 `VListItem`(axion 모양)이되 클릭 · tabindex 를 달지 않는다 — 고르기는 he-tree `click:node`, 포커스는 treeitem 하나.
+  //  - 접근 이름에 팀 이름을 넣는다 — hangang 은 모든 행의 버튼이 같은 라벨이었다. `data-team-*` 속성은 없다.
   //
   // 🔴 이 컴포넌트는 서버를 안 부른다. 잠금은 화면이 버튼을 못 누르게 하는 선까지이고, 요청의 성공 · 실패 · 재조회는
   //    전부 부르는 쪽이 진다(hangang).
@@ -59,10 +63,16 @@
       busy?: boolean
       loading?: boolean
       loadFailed?: boolean
+      /** 편집 모드 — ⋮ 메뉴 · 끌기 · 휴지통. 바인딩 없이 쓰면 보기 전용(fail-closed) */
+      editing?: boolean
+      /**
+       * 🔴 편집 모드에서 끌기 허용. 기본 true. 지우지 않는다 — 0.15.0 소비자의 `<TeamTree … draggable />` 가 폴스루
+       *    속성이 되면 루트에 HTML `draggable="true"` 가 붙어 패널 전체가 네이티브로 끌린다(축 UX 스펙 A1).
+       */
       draggable?: boolean
       /**
-       * 행의 ↑↓(형제 순서) 버튼. 기본 true. 끄면 형제 순서는 드래그로만 바뀐다 — 🔴 키보드로는 바꿀 길이 없어진다
-       * (Alt+화살표는 막혀 있고 옮기기는 상위 팀 아래 맨 끝으로만 보낸다, 3d R13).
+       * 행의 ↑↓(형제 순서) 단추. 기본 false, 켜도 편집 모드에서만. 키보드 사용자의 기본 길은 ⋮ 의 위로 · 아래로 ·
+       * 다른 팀 아래로 이동…(축 UX 스펙 §2-1 ③)
        */
       showOrderButtons?: boolean
       /** 최상위 사이에 놓기 · 최상위 초안 행 */
@@ -80,8 +90,9 @@
       busy: false,
       loading: false,
       loadFailed: false,
-      draggable: false,
-      showOrderButtons: true,
+      editing: false,
+      draggable: true,
+      showOrderButtons: false,
       topLevel: false,
       canAct: undefined,
       edit: null,
@@ -100,6 +111,9 @@
     'edit-input': [name: string]
     'edit-commit': [source: TeamCommitSource]
     'edit-cancel': []
+    'set-editing': [on: boolean]
+    /** 편집 모드가 아닐 때 팀을 누를 때마다(같은 팀을 다시 눌러도) — 좁은 화면 칸 넘기기용 */
+    pick: [teamNo: bigint]
     reload: []
   }>()
 
@@ -136,12 +150,20 @@
   const locked = computed(() => !props.canWrite || props.busy || props.edit != null)
   const query = ref<string | null>('')
   const searchText = computed(() => (query.value ?? '').trim())
-  /** 🔴 검색 중에는 순서를 못 바꾼다 — 걸러진 화면에서 숨은 형제와 자리가 바뀐다(스펙 D9) */
+  /** 🔴 검색 중에는 순서를 못 바꾼다(D9) — 편집 모드는 검색을 비우고 끄므로(A3) 저절로 지켜지지만 판정은 남긴다 */
   const moveLocked = computed(() => locked.value || searchText.value !== '')
-  const dragOn = computed(() => props.draggable && !moveLocked.value)
-  /** 형제 경계 — ↑↓ 비활성 판정 */
+  const dragOn = computed(() => props.editing && props.draggable && !moveLocked.value)
+  /** 형제 경계 — 위로 · 아래로 비활성 판정 */
   const rowByNo = computed(
     () => new Map(flattenTeamTree(props.nodes).map((row) => [row.teamNo, row])),
+  )
+
+  // 편집 모드는 늘 실제 트리 전체를 다룬다 — 들어가면 검색어를 비운다(A3)
+  watch(
+    () => props.editing,
+    (on) => {
+      if (on) query.value = ''
+    },
   )
 
   function hasSibling(node: AdminTeamNode, direction: 'up' | 'down'): boolean {
@@ -149,14 +171,61 @@
     return direction === 'up' ? row?.prevSiblingTeamNo != null : row?.nextSiblingTeamNo != null
   }
 
+  /**
+   * 「다른 팀 아래로 이동…」 을 켤까 — 지금 자리 말고 갈 자리가 하나라도 있는가(A11). 후보는 이동 창과 같다(지금 상위
+   * 팀 포함 — A10). 자리 수는 후보마다 (형제 수 + 1)이고 그중 하나가 지금 자리다.
+   * 🔴 메뉴가 열릴 때만 부른다 — 팀 수의 제곱이다.
+   */
   function canReparent(node: AdminTeamNode): boolean {
-    if (!allowed(node, 'move')) return false
-    return (
-      moveTargets(props.nodes, node.teamNo, {
-        topLevel: props.topLevel,
-        canReceive: (target) => allowed(target, 'addChild'),
-      }).length > 0
-    )
+    const targets = moveTargets(props.nodes, node.teamNo, {
+      topLevel: props.topLevel,
+      canReceive: (target) => allowed(target, 'addChild'),
+      includeCurrentParent: true,
+    })
+    return targets.reduce((count, target) => count + target.siblings.length + 1, 0) > 1
+  }
+
+  /** ⋮ 가 있는가 — 항목 판정(이동 후보 셈)은 메뉴를 열 때만 한다 */
+  const hasMenu = (node: AdminTeamNode): boolean =>
+    allowed(node, 'rename') ||
+    allowed(node, 'addChild') ||
+    allowed(node, 'move') ||
+    allowed(node, 'remove')
+
+  interface MenuEntry {
+    title: string
+    icon: string
+    disabled: boolean
+    danger: boolean
+    run: () => void
+  }
+
+  /** ⋮ 항목 — 허용되지 않은 동작은 빼고(A5), 가장자리 · 갈 곳 없음만 꺼진다(축 UX 스펙 §4-2-1 #4) */
+  function menuOf(node: AdminTeamNode): MenuEntry[] {
+    const entries: MenuEntry[] = []
+    const add = (title: string, icon: string, run: () => void, disabled = false, danger = false) =>
+      entries.push({ title, icon, disabled, danger, run })
+    if (allowed(node, 'rename')) add(text.value.rename, 'mdi-pencil', () => onRename(node))
+    if (allowed(node, 'addChild')) add(text.value.addChild, 'mdi-plus', () => onAddChild(node))
+    if (allowed(node, 'move')) {
+      add(
+        text.value.moveUp,
+        'mdi-arrow-up',
+        () => onMove(node, 'up', 'menu'),
+        !hasSibling(node, 'up'),
+      )
+      add(
+        text.value.moveDown,
+        'mdi-arrow-down',
+        () => onMove(node, 'down', 'menu'),
+        !hasSibling(node, 'down'),
+      )
+      add(text.value.reparent, 'mdi-file-tree', () => onReparent(node), !canReparent(node))
+    }
+    if (allowed(node, 'remove')) {
+      add(text.value.remove, 'mdi-delete', () => onRemove(node), false, true)
+    }
+    return entries
   }
 
   // ── 내부 사본 ─────────────────────────────────────────────────────
@@ -230,31 +299,37 @@
     items.value = next
   }
 
-  /** ↑↓ 로 옮긴 직후 — 재조회가 오면 포커스를 그 팀의 버튼으로 돌려준다 */
-  let pendingFocus: { teamNo: bigint; direction: 'up' | 'down' } | null = null
+  /** 위로 · 아래로 직후 — 재조회가 오면 포커스를 그 팀의 단추로 돌려준다(K1 · R8) */
+  let pendingFocus: { teamNo: bigint; via: 'menu' | 'up' | 'down' } | null = null
 
-  /** ↑↓ 뒤 재조회가 오면 옮긴 팀의 같은 방향 버튼으로(가장자리라 꺼졌으면 반대 방향, 그것도 꺼졌으면 그 팀의 행으로) */
+  /**
+   * 재조회 뒤 옮긴 팀의 단추로 — ⋮ 메뉴로 옮겼으면 그 팀의 ⋮, ↑↓ 로 옮겼으면 같은 방향(가장자리라 꺼졌으면 반대
+   * 방향). 단추가 모두 꺼졌으면 그 팀의 행으로.
+   */
   function restoreFocus(): void {
     const target = pendingFocus
     pendingFocus = null
     const root = body.value
     const name = target == null ? undefined : rowByNo.value.get(target.teamNo)?.teamName
     if (target == null || root == null || name == null) return
-    const labelOf = (direction: 'up' | 'down') =>
-      direction === 'up' ? text.value.up(name) : text.value.down(name)
     const find = (label: string) =>
       [...root.querySelectorAll<HTMLButtonElement>('button')].find(
         (button) => button.getAttribute('aria-label') === label,
       )
-    const other = target.direction === 'up' ? 'down' : 'up'
-    for (const direction of [target.direction, other] as const) {
-      const button = find(labelOf(direction))
+    const labels =
+      target.via === 'menu'
+        ? [text.value.menu(name)]
+        : target.via === 'up'
+          ? [text.value.up(name), text.value.down(name)]
+          : [text.value.down(name), text.value.up(name)]
+    for (const label of labels) {
+      const button = find(label)
       if (button != null && !button.disabled) {
         button.focus()
         return
       }
     }
-    find(labelOf(target.direction))?.closest<HTMLElement>('[role="treeitem"]')?.focus()
+    find(labels[0]!)?.closest<HTMLElement>('[role="treeitem"]')?.focus()
   }
 
   watch(
@@ -309,56 +384,62 @@
   // ── 이벤트 ────────────────────────────────────────────────────────
 
   function onClickNode(stat: HeStat): void {
-    // 선택은 읽기 동작이다 — canWrite · busy 로 막지 않는다(hangang)
-    if (isDraft(stat.data)) return
-    selected.value = stat.data.team.teamNo
+    // 선택은 읽기 동작이다 — canWrite · busy 로 막지 않는다(hangang). 편집 모드에서는 고르지 않는다(A2)
+    if (props.editing || isDraft(stat.data)) return
+    const teamNo = stat.data.team.teamNo
+    selected.value = teamNo
+    emit('pick', teamNo)
   }
 
-  function onMove(node: AdminTeamNode, direction: 'up' | 'down'): void {
-    if (moveLocked.value || !allowed(node, 'move')) return
+  function onMove(node: AdminTeamNode, direction: 'up' | 'down', via: 'menu' | 'button'): void {
+    if (!props.editing || moveLocked.value || !allowed(node, 'move')) return
     const move = siblingMove(props.nodes, node.teamNo, direction)
     if (move == null) return
-    const active = document.activeElement
-    pendingFocus =
-      active?.closest('.team-tree__acts') != null ? { teamNo: node.teamNo, direction } : null
+    if (via === 'menu') {
+      pendingFocus = { teamNo: node.teamNo, via: 'menu' }
+    } else {
+      const active = document.activeElement
+      pendingFocus =
+        active?.closest('.team-tree__acts') != null ? { teamNo: node.teamNo, via: direction } : null
+    }
     emit('move', move, 'button')
   }
 
   function onAddChild(node: AdminTeamNode): void {
-    if (locked.value || !allowed(node, 'addChild')) return
+    if (!props.editing || locked.value || !allowed(node, 'addChild')) return
     emit('edit-start', { kind: 'create', parentTeamNo: node.teamNo })
   }
 
   function onRename(node: AdminTeamNode): void {
-    if (locked.value || !allowed(node, 'rename')) return
+    if (!props.editing || locked.value || !allowed(node, 'rename')) return
     emit('edit-start', { kind: 'rename', teamNo: node.teamNo })
   }
 
   function onReparent(node: AdminTeamNode): void {
-    if (locked.value || !canReparent(node)) return
+    if (!props.editing || locked.value || !allowed(node, 'move') || !canReparent(node)) return
     emit('reparent', node.teamNo)
   }
 
   function onRemove(node: AdminTeamNode): void {
-    if (locked.value || !allowed(node, 'remove')) return
+    if (!props.editing || locked.value || !allowed(node, 'remove')) return
     emit('remove', node.teamNo)
   }
 
   // ── 드래그 ────────────────────────────────────────────────────────
 
+  /** 지금 끄는 팀과 그 출발 자리 — `change` 와 네이티브 `dragend` 에서 비운다(A6) */
   let dragging: ({ teamNo: bigint } & TeamPlacement) | null = null
-  /**
-   * 끄는 팀 — he-tree 가 놓일 자리에 끼우는 자리 표시 안에 그 행을 옅게 그린다(미리보기). he-tree 는 끄는 동안 원래 행을
-   * 숨기므로 무엇이 어디로 가는지가 이 한 줄에 보인다. 드래그가 끝나면 자리 표시가 사라지므로 비우지 않아도 남지 않는다.
-   */
-  const ghost = shallowRef<AdminTeamNode | null>(null)
 
   function onBeforeDragStart(stat: HeStat): void {
     if (isDraft(stat.data)) return
-    ghost.value = stat.data.team
     const teamNo = stat.data.team.teamNo
     const from = findTeamPlacement(toNodes(items.value), teamNo)
     dragging = from == null ? null : { teamNo, ...from }
+  }
+
+  /** 🔴 트리 밖(휴지통 · 바깥)에 놓으면 he-tree 는 `change` 를 내지 않는다 — 끄는 팀을 여기서 비운다 */
+  function onDragEnd(): void {
+    dragging = null
   }
 
   const eachDraggable = (stat: HeStat): boolean =>
@@ -406,7 +487,7 @@
           autocomplete="off"
           clearable
           density="compact"
-          :disabled="edit != null"
+          :disabled="editing || edit != null"
           hide-details
           :label="text.searchLabel"
           name="teamSearch"
@@ -429,7 +510,12 @@
       </VAlert>
     </template>
 
-    <div ref="body" class="team-tree__body" @keydown.capture="onKeydownCapture">
+    <div
+      ref="body"
+      class="team-tree__body"
+      @dragend="onDragEnd"
+      @keydown.capture="onKeydownCapture"
+    >
       <div v-if="loadFailed && nodes.length === 0" class="team-tree__empty" role="alert">
         <span>{{ text.loadFailed }}</span>
         <VBtn size="small" variant="text" @click="emit('reload')">{{ text.retry }}</VBtn>
@@ -445,30 +531,21 @@
         :each-draggable="eachDraggable"
         :each-droppable="eachDroppable"
         :i18n="HE_TREE_I18N"
-        :indent="20"
+        :indent="28"
         :model-value="items"
         :node-key="nodeKeyOf"
         :root-droppable="rootDroppable"
         :stat-handler="statHandler"
         tree-line
-        :tree-line-offset="10"
+        :tree-line-offset="20"
         @before-drag-start="onBeforeDragStart"
         @change="onChange"
         @click:node="onClickNode"
         @close:node="remember"
         @open:node="remember"
       >
-        <!-- 놓일 자리 미리보기 — 끄는 팀의 행을 옅게. 버튼은 없고, 위치는 he-tree 의 화면 낭독기 안내가 알리므로 숨긴다 -->
-        <template #placeholder>
-          <div v-if="ghost" aria-hidden="true" class="team-tree__row team-tree__row--ghost">
-            <span v-if="ghost.children.length > 0" class="team-tree__gap team-tree__mark">▸</span>
-            <span v-else class="team-tree__gap" />
-            <span class="team-tree__name">{{ ghost.teamName }}</span>
-            <slot name="badge" :node="ghost" />
-          </div>
-        </template>
         <template #default="{ node: item, stat }">
-          <div v-if="isDraft(item)" class="team-tree__row team-tree__row--draft">
+          <div v-if="isDraft(item)" class="team-tree__draft">
             <span class="team-tree__gap" />
             <TeamNameInput
               v-if="edit"
@@ -483,23 +560,28 @@
               @input="emit('edit-input', $event)"
             />
           </div>
-          <div
+          <!-- 🔴 클릭 · link · tabindex 를 달지 않는다 — 고르기는 he-tree `click:node`, 포커스는 treeitem 하나(R8) -->
+          <VListItem
             v-else
+            :active="!editing && item.team.teamNo === selected"
             class="team-tree__row"
-            :class="{ 'team-tree__row--selected': item.team.teamNo === selected }"
+            color="primary"
+            density="compact"
+            rounded
           >
-            <button
-              v-if="stat.children.length > 0"
-              :aria-expanded="stat.open"
-              :aria-label="text.toggle(item.team.teamName, stat.open)"
-              class="team-tree__toggle"
-              tabindex="-1"
-              type="button"
-              @click.stop="toggle(stat)"
-            >
-              <span aria-hidden="true">{{ stat.open ? '▾' : '▸' }}</span>
-            </button>
-            <span v-else class="team-tree__gap" />
+            <template #prepend>
+              <VBtn
+                v-if="stat.children.length > 0"
+                :aria-expanded="stat.open"
+                :aria-label="text.toggle(item.team.teamName, stat.open)"
+                :icon="stat.open ? 'mdi-chevron-down' : 'mdi-chevron-right'"
+                size="small"
+                tabindex="-1"
+                variant="text"
+                @click.stop="toggle(stat)"
+              />
+              <span v-else class="team-tree__gap" />
+            </template>
             <TeamNameInput
               v-if="edit && isRenaming(item)"
               :error="edit.error"
@@ -512,9 +594,11 @@
               @focused="focusInput = false"
               @input="emit('edit-input', $event)"
             />
-            <template v-else>
+            <div v-else class="team-tree__title">
               <span class="team-tree__name">{{ item.team.teamName }}</span>
               <slot name="badge" :node="item.team" />
+            </div>
+            <template v-if="editing && !isRenaming(item)" #append>
               <!-- 🔴 버튼의 클릭 · 키는 트리로 올리지 않는다 — 누른 버튼이 선택까지 바꾸면 두 가지 일을 한 것으로 읽히고(hangang),
                    he-tree 루트가 Enter · Space 를 가로채면 버튼이 키보드로 안 눌린다(스펙 D6) -->
               <span class="team-tree__acts" @click.stop @keydown.stop>
@@ -527,7 +611,7 @@
                     icon="mdi-arrow-up"
                     size="x-small"
                     variant="text"
-                    @click="onMove(item.team, 'up')"
+                    @click="onMove(item.team, 'up', 'button')"
                   />
                   <VBtn
                     :aria-label="text.down(item.team.teamName)"
@@ -537,50 +621,61 @@
                     icon="mdi-arrow-down"
                     size="x-small"
                     variant="text"
-                    @click="onMove(item.team, 'down')"
+                    @click="onMove(item.team, 'down', 'button')"
                   />
                 </template>
-                <VMenu location="bottom end">
+                <VMenu v-if="hasMenu(item.team)" location="bottom end">
                   <template #activator="{ props: activator }">
                     <VBtn
                       v-bind="activator"
                       :aria-label="text.menu(item.team.teamName)"
                       :disabled="locked"
                       icon="mdi-dots-vertical"
-                      size="x-small"
+                      size="small"
                       variant="text"
                     />
                   </template>
                   <VList density="compact">
                     <VListItem
-                      :disabled="!allowed(item.team, 'addChild')"
-                      :title="text.addChild"
-                      @click="onAddChild(item.team)"
-                    />
-                    <VListItem
-                      :disabled="!allowed(item.team, 'rename')"
-                      :title="text.rename"
-                      @click="onRename(item.team)"
-                    />
-                    <VListItem
-                      :disabled="!canReparent(item.team)"
-                      :title="text.reparent"
-                      @click="onReparent(item.team)"
-                    />
-                    <VListItem
-                      base-color="error"
-                      :disabled="!allowed(item.team, 'remove')"
-                      :title="text.remove"
-                      @click="onRemove(item.team)"
+                      v-for="entry in menuOf(item.team)"
+                      :key="entry.title"
+                      :base-color="entry.danger ? 'error' : undefined"
+                      :disabled="entry.disabled"
+                      :prepend-icon="entry.icon"
+                      :title="entry.title"
+                      @click="entry.run()"
                     />
                   </VList>
                 </VMenu>
               </span>
             </template>
-          </div>
+          </VListItem>
         </template>
       </Draggable>
     </div>
+
+    <template v-if="canWrite" #bottom>
+      <div class="team-tree__bottom">
+        <VBtn
+          v-if="!editing"
+          block
+          prepend-icon="mdi-pencil"
+          variant="tonal"
+          @click="emit('set-editing', true)"
+        >
+          {{ text.editStart }}
+        </VBtn>
+        <VBtn
+          v-else
+          block
+          color="primary"
+          prepend-icon="mdi-check"
+          @click="emit('set-editing', false)"
+        >
+          {{ text.editEnd }}
+        </VBtn>
+      </div>
+    </template>
   </PanelLayout>
 </template>
 
@@ -594,7 +689,7 @@
   }
 
   .team-tree__body {
-    padding: 4px 0 12px;
+    padding: 4px 8px 12px;
   }
 
   .team-tree__empty {
@@ -607,42 +702,33 @@
     color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
   }
 
+  /* 행 — axion `TeamTreeNode`(VListItem · rounded · pa-0). 들여쓰기는 he-tree 가 한다 */
   .team-tree__row {
+    padding-inline: 0 4px;
+    user-select: none;
+  }
+
+  .team-tree__draft {
     display: flex;
     align-items: center;
     gap: 4px;
-    min-height: 36px;
-    padding-right: 8px;
-    border-radius: 4px;
+    min-height: 40px;
   }
 
-  .team-tree__row--selected {
-    background: rgba(var(--v-theme-primary), 0.12);
-  }
-
-  .team-tree__row--selected .team-tree__name {
-    font-weight: 600;
-    color: rgb(var(--v-theme-primary));
-  }
-
-  .team-tree__toggle,
+  /* 하위 팀이 없는 행 · 초안 행은 펼침 단추 자리를 비워 이름 줄을 맞춘다(브라우저 확인에서 폭을 맞춘다) */
   .team-tree__gap {
     flex: none;
-    width: 22px;
-    height: 22px;
+    width: 40px;
   }
 
-  .team-tree__toggle {
-    padding: 0;
-    color: inherit;
-    cursor: pointer;
-    background: transparent;
-    border: 0;
-    border-radius: 4px;
+  .team-tree__title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
   }
 
   .team-tree__name {
-    flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -652,9 +738,15 @@
 
   .team-tree__acts {
     display: flex;
-    flex: none;
+    align-items: center;
     gap: 2px;
-    margin-left: auto;
+  }
+
+  .team-tree__bottom {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
   }
 
   /* he-tree 기본 CSS 중 필요한 것 — 소비자가 he-tree CSS 를 import 하지 않게 여기로 옮겼다(스펙 D15). 색은 Vuetify 토큰. */
@@ -684,26 +776,14 @@
     outline-offset: -2px;
   }
 
-  /* 자리 표시 높이는 실제 행(36px)에 맞춘다 — 끄는 동안 줄 높이가 덜 출렁인다 */
+  /* 끄는 자리 표시 — axion: 높이 40px · primary 점선 1px · primary 0.12 바탕(3d R12 ② 의 옅은 행 미리보기는 뺐다) */
   .team-tree__body :deep(.he-tree-drag-placeholder) {
     box-sizing: border-box;
     width: 100%;
-    min-height: 36px;
-    background: rgba(var(--v-theme-primary), 0.08);
+    height: 40px;
+    background: rgba(var(--v-theme-primary), 0.12);
     border: 1px dashed rgb(var(--v-theme-primary));
     border-radius: 4px;
-  }
-
-  .team-tree__row--ghost {
-    min-height: 34px;
-    opacity: 0.45;
-    pointer-events: none;
-  }
-
-  .team-tree__mark {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
   }
 
   .team-tree__body :deep(.sr-only) {

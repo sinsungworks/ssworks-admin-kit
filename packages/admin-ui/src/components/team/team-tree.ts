@@ -31,14 +31,20 @@ export interface TeamTreeMessages {
   noResult: string
   loadFailed: string
   retry: string
+  /** ↑↓ 단추(`showOrderButtons`)의 접근 이름 */
   up: (teamName: string) => string
   down: (teamName: string) => string
   menu: (teamName: string) => string
   toggle: (teamName: string, open: boolean) => string
-  addChild: string
   rename: string
+  addChild: string
+  moveUp: string
+  moveDown: string
   reparent: string
   remove: string
+  editStart: string
+  editEnd: string
+  trash: string
   nameInput: string
   save: string
   cancel: string
@@ -57,10 +63,15 @@ export const DEFAULT_TEAM_TREE_MESSAGES: Readonly<TeamTreeMessages> =
     down: (teamName) => `「${teamName}」 아래로`,
     menu: (teamName) => `「${teamName}」 메뉴`,
     toggle: (teamName, open) => `「${teamName}」 ${open ? '접기' : '펼치기'}`,
+    rename: '이름 변경',
     addChild: '하위 팀 추가',
-    rename: '이름 바꾸기',
-    reparent: '옮기기',
+    moveUp: '위로 이동',
+    moveDown: '아래로 이동',
+    reparent: '다른 팀 아래로 이동…',
     remove: '삭제',
+    editStart: '팀 편집',
+    editEnd: '편집 완료',
+    trash: '여기로 드래그하여 팀 삭제',
     nameInput: '팀 이름',
     save: '저장',
     cancel: '취소',
