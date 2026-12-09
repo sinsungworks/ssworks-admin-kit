@@ -23,6 +23,7 @@
   } from '@ssworks/admin-shared'
   import PanelLayout from '../ui/PanelLayout.vue'
   import TeamNameInput from './TeamNameInput.vue'
+  import TeamTrash from './TeamTrash.vue'
   import {
     DEFAULT_TEAM_TREE_MESSAGES,
     HE_TREE_I18N,
@@ -431,7 +432,10 @@
   let dragging: ({ teamNo: bigint } & TeamPlacement) | null = null
 
   function onBeforeDragStart(stat: HeStat): void {
-    if (isDraft(stat.data)) return
+    if (isDraft(stat.data)) {
+      dragging = null
+      return
+    }
     const teamNo = stat.data.team.teamNo
     const from = findTeamPlacement(toNodes(items.value), teamNo)
     dragging = from == null ? null : { teamNo, ...from }
@@ -453,6 +457,28 @@
   }
 
   const rootDroppable = (): boolean => props.topLevel || dragging?.parentTeamNo === null
+
+  /** 지울 수 있는 팀이 하나라도 있는가 — 없으면 휴지통을 그리지 않는다 */
+  const anyRemovable = computed(() =>
+    [...nodeByNo.value.values()].some((node) => allowed(node, 'remove')),
+  )
+  const showTrash = computed(() => props.editing && props.draggable && anyRemovable.value)
+
+  const draggedNode = (): AdminTeamNode | null =>
+    dragging == null ? null : (nodeByNo.value.get(dragging.teamNo) ?? null)
+
+  /** 🔴 휴지통 판정 — 끄는 팀이 있고 · 편집 모드 · 잠기지 않음 · 삭제 허용. dragover · drop 이 매번 묻는다 */
+  function trashAccepts(): boolean {
+    const node = draggedNode()
+    return node != null && props.editing && !locked.value && allowed(node, 'remove')
+  }
+
+  /** 트리 밖 드롭이라 he-tree 는 `change` 를 내지 않는다 — 끄는 팀을 여기서 비우고 ⋮ 삭제와 같은 길로 */
+  function onTrashDrop(): void {
+    const node = draggedNode()
+    dragging = null
+    if (node != null) onRemove(node)
+  }
 
   function onChange(): void {
     const from = dragging
@@ -479,7 +505,7 @@
 </script>
 
 <template>
-  <PanelLayout class="team-tree" scrollable>
+  <PanelLayout class="team-tree" :class="{ 'team-tree--viewing': !editing }" scrollable>
     <template #top>
       <div class="team-tree__top">
         <VTextField
@@ -665,15 +691,17 @@
         >
           {{ text.editStart }}
         </VBtn>
-        <VBtn
-          v-else
-          block
-          color="primary"
-          prepend-icon="mdi-check"
-          @click="emit('set-editing', false)"
-        >
-          {{ text.editEnd }}
-        </VBtn>
+        <template v-else>
+          <TeamTrash
+            v-if="showTrash"
+            :accepts="trashAccepts"
+            :label="text.trash"
+            @drop="onTrashDrop"
+          />
+          <VBtn block color="primary" prepend-icon="mdi-check" @click="emit('set-editing', false)">
+            {{ text.editEnd }}
+          </VBtn>
+        </template>
       </div>
     </template>
   </PanelLayout>
@@ -733,6 +761,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* 편집 모드에서는 눌러도 고르지 않는다(A2) — 손 모양은 보기 모드에서만 */
+  .team-tree--viewing .team-tree__name {
     cursor: pointer;
   }
 

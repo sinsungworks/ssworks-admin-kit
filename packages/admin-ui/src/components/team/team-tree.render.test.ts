@@ -751,3 +751,120 @@ describe('TeamTree — 끄는 자리 표시', () => {
     expect(placeholder()!.querySelectorAll('button')).toHaveLength(0)
   })
 })
+
+describe('TeamTree — 휴지통', () => {
+  const LABEL = '여기로 드래그하여 팀 삭제'
+
+  /** happy-dom 에는 DragEvent · DataTransfer 가 없다 — 판정이 쓰는 `dataTransfer.dropEffect` 만 심는다 */
+  function dragEvent(type: string): Event & { dataTransfer: { dropEffect: string } } {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', { value: { dropEffect: 'none' } })
+    return event as Event & { dataTransfer: { dropEffect: string } }
+  }
+
+  /** he-tree 가 끄기를 시작할 때 내는 이벤트 그대로 — 실제 끄기는 happy-dom 이 못 한다 */
+  async function startDrag(team: string) {
+    const tree = wrapper!.findComponent(Draggable)
+    const vm = tree.vm as unknown as HeTreeVm
+    tree.vm.$emit(
+      'before-drag-start',
+      vm.statsFlat.find((s) => s.data.team?.teamName === team)!,
+    )
+    await flushPromises()
+  }
+
+  /** 글자로 찾는다 — 휴지통 상자는 아이콘과 문구뿐이라 textContent 가 문구와 같은 첫 div 다 */
+  const trash = () =>
+    [...document.querySelectorAll<HTMLElement>('.team-tree div')].find(
+      (e) => (e.textContent ?? '').trim() === LABEL,
+    )
+
+  it('편집 모드 · draggable 일 때만 아래 막대에 있다', async () => {
+    await setup({ editing: false })
+    expect(trash()).toBeUndefined()
+    await wrapper!.setProps({ editing: true })
+    expect(trash()).toBeDefined()
+    await wrapper!.setProps({ draggable: false })
+    expect(trash()).toBeUndefined()
+  })
+
+  it('끄는 팀을 올리면 move 효과 · 강조, 놓으면 remove', async () => {
+    await setup()
+    await startDrag('판교지점')
+    const over = dragEvent('dragover')
+    trash()!.dispatchEvent(over)
+    await nextTick()
+    expect(over.defaultPrevented).toBe(true)
+    expect(over.dataTransfer.dropEffect).toBe('move')
+    expect(trash()!.classList.contains('team-trash--over')).toBe(true)
+    trash()!.dispatchEvent(dragEvent('drop'))
+    await flushPromises()
+    expect(wrapper!.emitted('remove')).toEqual([[5n]])
+    expect(wrapper!.emitted('move')).toBeUndefined()
+    expect(trash()!.classList.contains('team-trash--over')).toBe(false)
+  })
+
+  it.each([
+    [
+      'canAct 가 삭제를 거부한 팀',
+      {
+        canAct: (node: AdminTeamNode, action: string) =>
+          !(node.teamNo === 5n && action === 'remove'),
+      },
+    ],
+    ['잠김(busy)', { busy: true }],
+  ])('🔴 %s — 금지 효과 · 강조 없음, 놓아도 아무것도 내지 않는다', async (_label, props) => {
+    await setup(props)
+    await startDrag('판교지점')
+    const over = dragEvent('dragover')
+    trash()!.dispatchEvent(over)
+    await nextTick()
+    expect(over.dataTransfer.dropEffect).toBe('none')
+    expect(trash()!.classList.contains('team-trash--over')).toBe(false)
+    trash()!.dispatchEvent(dragEvent('drop'))
+    await flushPromises()
+    expect(wrapper!.emitted('remove')).toBeUndefined()
+  })
+
+  it('끄는 팀이 없으면(트리 밖에서 끌어 온 것) 받지 않는다', async () => {
+    await setup()
+    const over = dragEvent('dragover')
+    trash()!.dispatchEvent(over)
+    expect(over.dataTransfer.dropEffect).toBe('none')
+    trash()!.dispatchEvent(dragEvent('drop'))
+    await flushPromises()
+    expect(wrapper!.emitted('remove')).toBeUndefined()
+  })
+
+  it('🔴 끌기가 끝난(dragend) 뒤의 drop 은 무시한다 — 끄는 팀은 네이티브 dragend 에서도 비운다(A6)', async () => {
+    await setup()
+    await startDrag('판교지점')
+    document
+      .querySelector('.team-tree__body')!
+      .dispatchEvent(new Event('dragend', { bubbles: true }))
+    trash()!.dispatchEvent(dragEvent('drop'))
+    await flushPromises()
+    expect(wrapper!.emitted('remove')).toBeUndefined()
+  })
+
+  it('dragleave 면 강조를 끈다', async () => {
+    await setup()
+    await startDrag('판교지점')
+    trash()!.dispatchEvent(dragEvent('dragover'))
+    await nextTick()
+    trash()!.dispatchEvent(dragEvent('dragleave'))
+    await nextTick()
+    expect(trash()!.classList.contains('team-trash--over')).toBe(false)
+  })
+
+  it('지울 수 있는 팀이 하나도 없으면 휴지통이 없다', async () => {
+    await setup({ canAct: (_node: AdminTeamNode, action: string) => action !== 'remove' })
+    expect(trash()).toBeUndefined()
+  })
+
+  it('포커스를 받지 않는다 — 키보드 사용자는 ⋮ 삭제', async () => {
+    await setup()
+    expect(trash()!.hasAttribute('tabindex')).toBe(false)
+    expect(trash()!.querySelectorAll('button, [tabindex]')).toHaveLength(0)
+  })
+})
