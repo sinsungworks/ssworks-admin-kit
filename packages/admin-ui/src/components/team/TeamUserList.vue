@@ -332,6 +332,7 @@
         />
         <VSwitch
           v-model="recursive"
+          class="team-user-list__switch"
           color="primary"
           density="compact"
           :disabled="teamNo == null"
@@ -365,7 +366,9 @@
           v-for="row in items"
           :key="String(row.userNo)"
           :active="row.userNo === selected"
+          class="team-user-list__item"
           color="primary"
+          rounded
           @click="select(row)"
         >
           <slot name="item" :item="row" :selected="row.userNo === selected">
@@ -400,8 +403,11 @@
       </div>
     </template>
 
-    <template #bottom>
-      <slot name="bottom" />
+    <!-- 아래 막대 — 트리(`.team-tree__bottom`)와 같은 상자를 킷이 그린다. 쓰는 쪽은 단추만 넣는다 · 슬롯이 없으면 빈 여백도 없다 -->
+    <template v-if="$slots.bottom" #bottom>
+      <div class="team-user-list__bottom">
+        <slot name="bottom" />
+      </div>
     </template>
   </PanelLayout>
 </template>
@@ -411,6 +417,14 @@
     display: grid;
     gap: 4px;
     padding: 12px 12px 8px;
+  }
+
+  /*
+   * compact 스위치는 입력 칸(28px)보다 막대(36px)가 넓어 양옆으로 4px 나온다 — 막대 왼쪽을 검색 칸 테두리에 맞춘다
+   * (브라우저 확인: 막대가 검색 칸보다 4px 바깥에 있었다)
+   */
+  .team-user-list__switch {
+    margin-inline-start: 4px;
   }
 
   .team-user-list__total {
@@ -436,6 +450,13 @@
   .team-user-list__list {
     flex: none;
     overflow: visible;
+    /* 트리 본문(`.team-tree__body`)과 같은 기하 — 고른 행 바탕은 칸 안쪽 8px · 둥글게(rounded) */
+    padding: 4px 8px;
+  }
+
+  /* 행 안쪽 4px — 이름 · 역할이 검색 칸 테두리(칸 안쪽 12px)에 맞는다(Vuetify 기본 16px 이면 4px 안쪽으로 밀렸다) */
+  .team-user-list__item {
+    padding-inline: 4px;
   }
 
   /* 기본 행 — axion TeamMemberList: 이름 · 부제 왼쪽, 역할 오른쪽 작은 글자 */
@@ -458,5 +479,12 @@
 
   .team-user-list__more {
     padding: 8px 12px 16px;
+  }
+
+  .team-user-list__bottom {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
   }
 </style>

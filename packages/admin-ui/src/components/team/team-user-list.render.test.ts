@@ -426,6 +426,39 @@ describe('TeamUserList — 고르기 · 슬롯', () => {
   })
 })
 
+describe('TeamUserList — 여백(트리와 같은 기하 · 브라우저 확인)', () => {
+  // happy-dom 은 위치를 못 잰다 — 여백 규칙을 지닌 구조 · 클래스만 잰다. 값(검색 칸 테두리 12px 에 스위치 막대 · 행 글자를
+  // 맞추고, 아래 막대는 트리처럼 8px)은 스모크 앱 Chrome 에서 쟀다.
+  it('#bottom 을 주면 트리 아래 막대와 같은 상자로 감싼다 — 쓰는 쪽은 단추만 넣는다', async () => {
+    await setup(
+      { load: vi.fn(async () => page([member(1, '김민준')], 1)) },
+      { bottom: () => h('button', { type: 'button' }, '사용자 추가') },
+    )
+    const box = document.querySelector(
+      '.team-user-list .panel-layout__bottom > .team-user-list__bottom',
+    )
+    expect(box?.textContent).toBe('사용자 추가')
+  })
+
+  it('#bottom 을 주지 않으면 빈 상자(여백)를 그리지 않는다', async () => {
+    await setup({ load: vi.fn(async () => page([member(1, '김민준')], 1)) })
+    expect(document.querySelector('.team-user-list__bottom')).toBeNull()
+  })
+
+  it('행은 트리 행처럼 둥글고 목록 안쪽에 든다 · 스위치는 막대를 검색 칸에 맞추는 클래스를 단다', async () => {
+    await setup({ load: vi.fn(async () => page([member(1, '김민준'), member(2, '이서연')], 2)) })
+    const rows = [...document.querySelectorAll('.team-user-list__list .v-list-item')]
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      expect(row.classList.contains('team-user-list__item')).toBe(true)
+      expect(row.classList.contains('v-list-item--rounded')).toBe(true)
+    }
+    expect(document.querySelector('.team-user-list .v-switch')?.classList).toContain(
+      'team-user-list__switch',
+    )
+  })
+})
+
 describe('TeamUserList — 쪽 나눔(스크롤하면 더)', () => {
   it('총계만 보인다 — 받은 수는 보이지 않는다', async () => {
     const load = vi.fn(async () => page(many(1, 100), 130))

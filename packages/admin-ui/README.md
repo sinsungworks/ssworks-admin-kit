@@ -847,7 +847,7 @@ const teams = useTeamTree({
   </ColumnPane>
   <ColumnPane width="320px">
     <TeamUserList ref="userList" v-model="selectedUserNo" :team-no="teams.selected.value" :load="loadMembers">
-      <template #bottom><VBtn block :disabled="teams.selected.value == null" @click="startAdd">사용자 추가</VBtn></template>
+      <template #bottom><VBtn block :disabled="teams.selected.value == null" prepend-icon="mdi-account-plus" variant="tonal" @click="startAdd">사용자 추가</VBtn></template>
     </TeamUserList>
   </ColumnPane>
   <ColumnPane>…사용자 폼(템플릿)…</ColumnPane>
@@ -881,7 +881,7 @@ userList.value?.reload()
 - 만들기 · 이름 바꾸기는 노드 안 입력칸이다. Enter · ✓ · **바깥 누르기**가 저장, Esc · ✕ 가 취소. 실패하면 입력칸과 글자를 두고 그 아래 서버 문구를 보인다(토스트 없음). [편집 완료] 는 열린 입력칸을 건드리지 않는다 — 누르는 순간 바깥 누르기 저장이 먼저 돈다.
 - 시스템 팀처럼 막을 노드는 `canAct: (node, action) => …` 로 막는다(`'addChild' | 'rename' | 'remove' | 'move'`). 어댑터를 주지 않은 동작은 아예 생기지 않는다.
 - 최상위 팀을 화면에서 만들고 옮기려면 `topLevel: true` 와 페이지의 [최상위 팀 추가](`teams.startCreate(null)` — 편집 모드를 함께 켠다). 버튼은 `teams.editing.value` 일 때만 보이기를 권한다.
-- **2열** — 치는 대로 서버 검색이다(300ms 멈추면, Enter · ✕ 는 바로). `TeamUserQuery.keyword` 는 칸에 보이는 글자(앞뒤 공백 제거)다. 하위 팀 포함 스위치는 기본 켜짐. 기본 행은 이름 · 부제(하위 팀 포함이면 「아이디 · 팀 이름」) · 오른쪽 역할이다 — `#item` 슬롯을 주면 행 안쪽 전체(역할 포함)를 덮는다. 사람을 누를 때마다 `pick`.
+- **2열** — 치는 대로 서버 검색이다(300ms 멈추면, Enter · ✕ 는 바로). `TeamUserQuery.keyword` 는 칸에 보이는 글자(앞뒤 공백 제거)다. 하위 팀 포함 스위치는 기본 켜짐. 기본 행은 이름 · 부제(하위 팀 포함이면 「아이디 · 팀 이름」) · 오른쪽 역할이다 — `#item` 슬롯을 주면 행 안쪽 전체(역할 포함)를 덮는다. 사람을 누를 때마다 `pick`. `#bottom` 은 킷이 트리 아래 막대와 같은 여백 상자(8px)로 감싼다 — 단추만 넣는다(여백을 더 두면 트리 [팀 편집] 과 어긋난다).
 - **문구** — 확인 창은 `useTeamTree({ messages })`, 메뉴 · 단추는 `<TeamTree v-bind="teams.tree.value" :messages="…" />`, 이동 창은 `<TeamMoveDialog … :messages="…" />`(`DEFAULT_TEAM_MOVE_DIALOG_MESSAGES`). 킷 기본은 「인원」 이다 — 「직원」 같은 말은 여기서 덮는다.
 
 ### 좁은 화면
