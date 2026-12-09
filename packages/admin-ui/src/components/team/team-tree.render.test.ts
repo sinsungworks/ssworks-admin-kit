@@ -257,6 +257,19 @@ describe('TeamTree — 편집 모드', () => {
   })
 })
 
+describe('TeamTree — 보기 모드 클래스', () => {
+  it('team-tree--viewing 은 편집 모드가 아닐 때만 붙는다', async () => {
+    await setup({ editing: false })
+    expect(document.querySelector('.team-tree')!.classList.contains('team-tree--viewing')).toBe(
+      true,
+    )
+    await wrapper!.setProps({ editing: true })
+    expect(document.querySelector('.team-tree')!.classList.contains('team-tree--viewing')).toBe(
+      false,
+    )
+  })
+})
+
 describe('TeamTree — ⋮ 메뉴', () => {
   it('항목 · 순서 · 아이콘', async () => {
     await setup()
@@ -763,7 +776,7 @@ describe('TeamTree — 휴지통', () => {
   }
 
   /** he-tree 가 끄기를 시작할 때 내는 이벤트 그대로 — 실제 끄기는 happy-dom 이 못 한다 */
-  async function startDrag(team: string) {
+  async function pressOnly(team: string) {
     const tree = wrapper!.findComponent(Draggable)
     const vm = tree.vm as unknown as HeTreeVm
     tree.vm.$emit(
@@ -771,6 +784,15 @@ describe('TeamTree — 휴지통', () => {
       vm.statsFlat.find((s) => s.data.team?.teamName === team)!,
     )
     await flushPromises()
+  }
+
+  const onBody = (type: string) =>
+    document.querySelector('.team-tree__body')!.dispatchEvent(new Event(type, { bubbles: true }))
+
+  /** 눌러서 끌기 시작 — he-tree 의 before-drag-start 뒤에 네이티브 dragstart 가 실제로 온다 */
+  async function startDrag(team: string) {
+    await pressOnly(team)
+    onBody('dragstart')
   }
 
   /** 글자로 찾는다 — 휴지통 상자는 아이콘과 문구뿐이라 textContent 가 문구와 같은 첫 div 다 */
@@ -821,6 +843,29 @@ describe('TeamTree — 휴지통', () => {
     await nextTick()
     expect(over.dataTransfer.dropEffect).toBe('none')
     expect(trash()!.classList.contains('team-trash--over')).toBe(false)
+    trash()!.dispatchEvent(dragEvent('drop'))
+    await flushPromises()
+    expect(wrapper!.emitted('remove')).toBeUndefined()
+  })
+
+  it('🔴 누르기만 하고 끌지 않았으면(dragstart 없음) 받지 않는다', async () => {
+    await setup()
+    await pressOnly('판교지점')
+    const over = dragEvent('dragover')
+    trash()!.dispatchEvent(over)
+    await nextTick()
+    expect(over.dataTransfer.dropEffect).toBe('none')
+    expect(trash()!.classList.contains('team-trash--over')).toBe(false)
+    trash()!.dispatchEvent(dragEvent('drop'))
+    await flushPromises()
+    expect(wrapper!.emitted('remove')).toBeUndefined()
+  })
+
+  it('🔴 눌렀던 행은 다른 곳을 누르면 잊는다 — 뒤의 바깥 끌기(글자 · 파일)는 받지 않는다', async () => {
+    await setup()
+    await pressOnly('판교지점')
+    onBody('pointerdown')
+    onBody('dragstart')
     trash()!.dispatchEvent(dragEvent('drop'))
     await flushPromises()
     expect(wrapper!.emitted('remove')).toBeUndefined()

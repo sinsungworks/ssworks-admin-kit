@@ -430,8 +430,14 @@
 
   /** 지금 끄는 팀과 그 출발 자리 — `change` 와 네이티브 `dragend` 에서 비운다(A6) */
   let dragging: ({ teamNo: bigint } & TeamPlacement) | null = null
+  /**
+   * 🔴 he-tree 는 `before-drag-start` 를 누를 때(mousedown) 낸다 — 끌지 않고 누르기만 해도 `dragging` 이 남는다. 휴지통은
+   * 네이티브 `dragstart` 가 실제로 온 끌기만 받는다(안 그러면 바깥 파일 · 글자를 휴지통에 놓을 때 눌렀던 팀이 지워진다).
+   */
+  let dragStarted = false
 
   function onBeforeDragStart(stat: HeStat): void {
+    dragStarted = false
     if (isDraft(stat.data)) {
       dragging = null
       return
@@ -444,6 +450,20 @@
   /** 🔴 트리 밖(휴지통 · 바깥)에 놓으면 he-tree 는 `change` 를 내지 않는다 — 끄는 팀을 여기서 비운다 */
   function onDragEnd(): void {
     dragging = null
+    dragStarted = false
+  }
+
+  function onNativeDragStart(): void {
+    dragStarted = true
+  }
+
+  /**
+   * 🔴 누르기마다 지난 끄기를 잊는다 — 조상 캡처라 he-tree 의 mousedown 보다 먼저 돈다. 끌 수 없는 행 · 빈 곳을 눌렀을 때
+   *    `before-drag-start` 가 안 와도 앞서 누른 행이 남지 않는다.
+   */
+  function onPress(): void {
+    dragging = null
+    dragStarted = false
   }
 
   const eachDraggable = (stat: HeStat): boolean =>
@@ -465,7 +485,7 @@
   const showTrash = computed(() => props.editing && props.draggable && anyRemovable.value)
 
   const draggedNode = (): AdminTeamNode | null =>
-    dragging == null ? null : (nodeByNo.value.get(dragging.teamNo) ?? null)
+    !dragStarted || dragging == null ? null : (nodeByNo.value.get(dragging.teamNo) ?? null)
 
   /** 🔴 휴지통 판정 — 끄는 팀이 있고 · 편집 모드 · 잠기지 않음 · 삭제 허용. dragover · drop 이 매번 묻는다 */
   function trashAccepts(): boolean {
@@ -477,12 +497,14 @@
   function onTrashDrop(): void {
     const node = draggedNode()
     dragging = null
+    dragStarted = false
     if (node != null) onRemove(node)
   }
 
   function onChange(): void {
     const from = dragging
     dragging = null
+    dragStarted = false
     if (from == null) return
     const to = findTeamPlacement(toNodes(items.value), from.teamNo)
     if (to == null) return
@@ -540,6 +562,8 @@
       ref="body"
       class="team-tree__body"
       @dragend="onDragEnd"
+      @dragstart="onNativeDragStart"
+      @pointerdown.capture="onPress"
       @keydown.capture="onKeydownCapture"
     >
       <div v-if="loadFailed && nodes.length === 0" class="team-tree__empty" role="alert">
