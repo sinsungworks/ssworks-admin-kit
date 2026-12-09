@@ -22,6 +22,10 @@
 
   const over = ref(false)
 
+  /**
+   * dragenter · dragover 둘 다. 🔴 dragenter 도 취소한다 — Chrome 은 취소된 dragenter 로 놓을 곳을 정한다. dragover 만
+   * 취소하면 빨리 끌어 들어와 바로 놓을 때(다음 dragover 전) drop 이 오지 않는다(실브라우저 확인 — 축 UX 스펙 §10).
+   */
   function onDragOver(event: DragEvent): void {
     // 🔴 preventDefault 를 해야 drop 이 온다 — 못 받는 팀은 dropEffect 로 금지 커서를 보인다.
     //    받을 때만 부르면 바깥 파일을 놓을 때 브라우저가 파일을 열어 SPA 를 떠난다 — 늘 부르고 onDrop 이 다시 판정한다
@@ -47,6 +51,7 @@
   <div
     class="team-trash"
     :class="{ 'team-trash--over': over }"
+    @dragenter="onDragOver"
     @dragleave="onDragLeave"
     @dragover="onDragOver"
     @drop="onDrop"

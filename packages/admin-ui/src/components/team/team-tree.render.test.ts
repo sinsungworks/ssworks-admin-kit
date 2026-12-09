@@ -893,6 +893,29 @@ describe('TeamTree — 휴지통', () => {
     expect(wrapper!.emitted('remove')).toBeUndefined()
   })
 
+  it('🔴 dragenter 도 받는다 — 들어오자마자 놓아도 drop 이 오게(Chrome 은 취소된 dragenter 로 놓을 곳을 정한다)', async () => {
+    await setup()
+    await startDrag('판교지점')
+    const enter = dragEvent('dragenter')
+    trash()!.dispatchEvent(enter)
+    await nextTick()
+    expect(enter.defaultPrevented).toBe(true)
+    expect(enter.dataTransfer.dropEffect).toBe('move')
+    expect(trash()!.classList.contains('team-trash--over')).toBe(true)
+  })
+
+  it('못 지우는 팀이 들어오면 dragenter 도 금지 효과', async () => {
+    await setup({
+      canAct: (node: AdminTeamNode, action: string) => !(node.teamNo === 5n && action === 'remove'),
+    })
+    await startDrag('판교지점')
+    const enter = dragEvent('dragenter')
+    trash()!.dispatchEvent(enter)
+    await nextTick()
+    expect(enter.dataTransfer.dropEffect).toBe('none')
+    expect(trash()!.classList.contains('team-trash--over')).toBe(false)
+  })
+
   it('dragleave 면 강조를 끈다', async () => {
     await setup()
     await startDrag('판교지점')
