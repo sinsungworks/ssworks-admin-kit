@@ -12,7 +12,12 @@ import {
 import type { Request } from 'express'
 import { sql, type Kysely, type Transaction } from 'kysely'
 import { reauthenticate } from '../accounts/reauth.js'
-import { withSuperAdminSurvival, type SurvivalCount } from '../accounts/super-admin.js'
+import {
+  withSuperAdminGuard,
+  withSuperAdminSurvival,
+  type LockedWrite,
+  type SurvivalCount,
+} from '../accounts/super-admin.js'
 import type { AdminPrincipal } from '../auth/principal.js'
 import { AdminReauthService } from '../auth/reauth.service.js'
 import { clientIpOf } from '../auth/request-meta.js'
@@ -48,7 +53,9 @@ import { assertRuleScope, sameScopeFamily } from './scope-check.js'
 
 // 정본: hangang-home apps/api/src/modules/ip-access/ip-access.service.ts(목록 · 미리보기 · 만들기 · 수정 · 삭제)
 // 바꾼 점:
-//  - 쓰기 셋은 withSuperAdminSurvival(…, { ipAware: true }) 안이다 — 잔존 가드 행이 첫 문장, 잠금 단계(대상 규칙 · 가리키는
+//  - 쓰기 셋은 잔존 가드 행이 첫 문장이다 — 옵션 ipAccess.requireReachableSuperAdmin 이 켜졌으면 withSuperAdminSurvival(…,
+//    { ipAware: true }), 꺼졌으면(기본) 셈 없이 가드 행 순서만 지키는 withSuperAdminGuard(2026-12-09 옵션 스펙 O2 — `guarded`).
+//    켜진 갈래: 잔존 가드 행이 첫 문장, 잠금 단계(대상 규칙 · 가리키는
 //    팀/사용자 행) → 셈 → 쓰기 → 후 셈(2f-1 스펙 §5-3). hangang 은 규칙 전 구간 FOR UPDATE → 가드의 2단 잠금이었다.
 //  - 🔴 자기 잠금은 쓴 뒤의 결과 상태로 판정한다(P6) — 같은 트랜잭션에서 규칙을 다시 읽어 요청자를 평가한다. hangang 의 "다음
 //    규칙 시뮬레이션" 은 미리보기에만 남는다.
@@ -81,7 +88,7 @@ export type AdminIpPreviewView = IpLockoutPreview & {
   clientPasses: boolean
 }
 
-/** 🔴 IP 쓰기는 늘 IP 를 아는 셈이다 — 토큰 유무와 무관(P3) */
+/** 🔴 옵션이 켜진 IP 쓰기는 IP 를 아는 셈이다 — 역할 · 사용자 쪽 토큰과 무관(P3) */
 const IP_WRITE: SurvivalCount = Object.freeze({ ipAware: true })
 
 function auditViewOf(rule: IpRuleAuditView): IpRuleAuditView {
@@ -119,6 +126,17 @@ export class AdminIpAccessService {
     // 🔴 @Optional — AdminAuthModule 이 빠진 앱이 DI 해석 오류가 아니라 모듈 기동 검사의 문구로 멈추게(2c R2 와 같은 이유)
     @Optional() private readonly reauthService?: AdminReauthService,
   ) {}
+
+  /**
+   * 코어 IP 쓰기의 잔존 갈래(2026-12-09 옵션 스펙 O2 · O3) — 옵션이 켜졌으면 IP 를 아는 잔존, 꺼졌으면 셈 없이 가드 행만.
+   * 🔴 둘 다 가드 행이 트랜잭션 첫 문장이다 — IP 쓰기끼리 줄을 서야 자기 잠금 판정(쓴 뒤 비잠금 읽기)이 다른 IP 쓰기의 커밋을
+   *    본다(2f-1 §9-2 r2).
+   */
+  private guarded<L, T>(trx: Transaction<AdminDatabase>, steps: LockedWrite<L, T>): Promise<T> {
+    return this.config.requireReachableSuperAdmin
+      ? withSuperAdminSurvival(trx, steps, IP_WRITE)
+      : withSuperAdminGuard(trx, steps)
+  }
 
   /** 요청자 주소 — 인증 · 감사와 같은 출처(코어 옵션 clientIp) */
   clientIpOf(req: Request): string | null {
@@ -183,28 +201,24 @@ export class AdminIpAccessService {
     await reauthenticate(this.config, this.reauthService, principal, body.currentPassword)
     const actor = subjectOf(principal)
     return runWriteTransaction(this.db, (trx) =>
-      withSuperAdminSurvival(
-        trx,
-        {
-          // 🔴 잠금 읽기만(2d-3 C2) — 가리키는 팀 · 사용자 행
-          lock: () => lockScopeRef(trx, scope),
-          write: async () => {
-            const inserted = await trx
-              .insertInto('ipAccessRules')
-              .values({
-                scopeType: scope.scopeType,
-                scopeRefNo: scope.scopeRefNo,
-                cidr: body.cidr,
-                description: body.description ?? null,
-              })
-              .executeTakeFirstOrThrow()
-            const ruleNo = inserted.insertId as bigint
-            await assertNotSelfLockout(trx, clientIp, actor)
-            return { item: await this.readRuleView(trx, ruleNo) }
-          },
+      this.guarded(trx, {
+        // 🔴 잠금 읽기만(2d-3 C2) — 가리키는 팀 · 사용자 행
+        lock: () => lockScopeRef(trx, scope),
+        write: async () => {
+          const inserted = await trx
+            .insertInto('ipAccessRules')
+            .values({
+              scopeType: scope.scopeType,
+              scopeRefNo: scope.scopeRefNo,
+              cidr: body.cidr,
+              description: body.description ?? null,
+            })
+            .executeTakeFirstOrThrow()
+          const ruleNo = inserted.insertId as bigint
+          await assertNotSelfLockout(trx, clientIp, actor)
+          return { item: await this.readRuleView(trx, ruleNo) }
         },
-        IP_WRITE,
-      ),
+      }),
     )
   }
 
@@ -253,48 +267,44 @@ export class AdminIpAccessService {
     await reauthenticate(this.config, this.reauthService, principal, body.currentPassword)
     const actor = subjectOf(principal)
     return runWriteTransaction(this.db, (trx) =>
-      withSuperAdminSurvival(
-        trx,
-        {
-          // 🔴 잠금 읽기 · 판정만 — 대상 규칙 → 갈래 → revision → 병합 결과 불변식 → 병합 결과의 참조 행
-          lock: async (): Promise<{ target: LockedRule; scope: IpScope }> => {
-            const target = await lockRule(trx, ruleNo)
-            // 🔴 먼저 읽은 갈래와 다르면 낡은 요청이다(X4 — 범위 종류가 갈래를 넘지 않으니 일어날 수 없지만 막는다)
-            if (!isCoreIpScopeType(target.scopeType)) throw ruleRevisionConflict()
-            if (body.revision !== target.revision) throw ruleRevisionConflict()
-            const scopeType = body.scopeType ?? target.scopeType
-            if (!isCoreIpScopeType(scopeType)) {
-              throw scopeTypeError(IP_ACCESS_MESSAGES.scopeTypeLocked)
-            }
-            // 🔴 병합 결과가 판정 대상이다(hangang R30) — global 행에 scopeType: 'user' 만 보내면 어느 층에도 안 걸리는 행이 된다
-            const scope: IpScope = {
-              scopeType,
-              scopeRefNo: body.scopeRefNo !== undefined ? body.scopeRefNo : target.scopeRefNo,
-            }
-            assertIpScope(scope)
-            await lockScopeRef(trx, scope)
-            return { target, scope }
-          },
-          write: async ({ target, scope }) => {
-            await trx
-              .updateTable('ipAccessRules')
-              .set((eb) => ({
-                scopeType: scope.scopeType,
-                scopeRefNo: scope.scopeRefNo,
-                ...(body.cidr === undefined ? {} : { cidr: body.cidr }),
-                ...(body.description === undefined ? {} : { description: body.description }),
-                revision: eb('revision', '+', 1),
-                updateAt: sql<Date>`current_timestamp`,
-              }))
-              .where('ruleNo', '=', ruleNo)
-              .execute()
-            await assertNotSelfLockout(trx, clientIp, actor)
-            const item = await this.readRuleView(trx, ruleNo)
-            return { item, before: auditViewOf(target), after: auditViewOf(item) }
-          },
+      this.guarded(trx, {
+        // 🔴 잠금 읽기 · 판정만 — 대상 규칙 → 갈래 → revision → 병합 결과 불변식 → 병합 결과의 참조 행
+        lock: async (): Promise<{ target: LockedRule; scope: IpScope }> => {
+          const target = await lockRule(trx, ruleNo)
+          // 🔴 먼저 읽은 갈래와 다르면 낡은 요청이다(X4 — 범위 종류가 갈래를 넘지 않으니 일어날 수 없지만 막는다)
+          if (!isCoreIpScopeType(target.scopeType)) throw ruleRevisionConflict()
+          if (body.revision !== target.revision) throw ruleRevisionConflict()
+          const scopeType = body.scopeType ?? target.scopeType
+          if (!isCoreIpScopeType(scopeType)) {
+            throw scopeTypeError(IP_ACCESS_MESSAGES.scopeTypeLocked)
+          }
+          // 🔴 병합 결과가 판정 대상이다(hangang R30) — global 행에 scopeType: 'user' 만 보내면 어느 층에도 안 걸리는 행이 된다
+          const scope: IpScope = {
+            scopeType,
+            scopeRefNo: body.scopeRefNo !== undefined ? body.scopeRefNo : target.scopeRefNo,
+          }
+          assertIpScope(scope)
+          await lockScopeRef(trx, scope)
+          return { target, scope }
         },
-        IP_WRITE,
-      ),
+        write: async ({ target, scope }) => {
+          await trx
+            .updateTable('ipAccessRules')
+            .set((eb) => ({
+              scopeType: scope.scopeType,
+              scopeRefNo: scope.scopeRefNo,
+              ...(body.cidr === undefined ? {} : { cidr: body.cidr }),
+              ...(body.description === undefined ? {} : { description: body.description }),
+              revision: eb('revision', '+', 1),
+              updateAt: sql<Date>`current_timestamp`,
+            }))
+            .where('ruleNo', '=', ruleNo)
+            .execute()
+          await assertNotSelfLockout(trx, clientIp, actor)
+          const item = await this.readRuleView(trx, ruleNo)
+          return { item, before: auditViewOf(target), after: auditViewOf(item) }
+        },
+      }),
     )
   }
 
@@ -356,24 +366,20 @@ export class AdminIpAccessService {
     await reauthenticate(this.config, this.reauthService, principal, body.currentPassword)
     const actor = subjectOf(principal)
     return runWriteTransaction(this.db, (trx) =>
-      withSuperAdminSurvival(
-        trx,
-        {
-          lock: async () => {
-            const target = await lockRule(trx, ruleNo)
-            if (!isCoreIpScopeType(target.scopeType)) throw ruleRevisionConflict()
-            if (body.revision !== target.revision) throw ruleRevisionConflict()
-            return target
-          },
-          write: async (target) => {
-            await trx.deleteFrom('ipAccessRules').where('ruleNo', '=', ruleNo).execute()
-            await assertNotSelfLockout(trx, clientIp, actor)
-            // 🔴 지운 규칙은 감사의 before 로만 복원된다
-            return { before: auditViewOf(target) }
-          },
+      this.guarded(trx, {
+        lock: async () => {
+          const target = await lockRule(trx, ruleNo)
+          if (!isCoreIpScopeType(target.scopeType)) throw ruleRevisionConflict()
+          if (body.revision !== target.revision) throw ruleRevisionConflict()
+          return target
         },
-        IP_WRITE,
-      ),
+        write: async (target) => {
+          await trx.deleteFrom('ipAccessRules').where('ruleNo', '=', ruleNo).execute()
+          await assertNotSelfLockout(trx, clientIp, actor)
+          // 🔴 지운 규칙은 감사의 before 로만 복원된다
+          return { before: auditViewOf(target) }
+        },
+      }),
     )
   }
 

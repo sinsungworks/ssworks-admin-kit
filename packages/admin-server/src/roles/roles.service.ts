@@ -18,7 +18,7 @@ import { AdminReauthService } from '../auth/reauth.service.js'
 import { runQuery, runWriteTransaction } from '../database/run.js'
 import type { AdminDatabase } from '../database/types.js'
 import { validationError } from '../http/validation.js'
-import { ADMIN_ACCOUNTS_CONFIG, IP_ACCESS_ENABLED, KYSELY } from '../tokens.js'
+import { ADMIN_ACCOUNTS_CONFIG, IP_REACHABLE_SUPER_ADMIN, KYSELY } from '../tokens.js'
 import { planRoleMove } from './move.js'
 
 // 정본: hangang-home apps/api/src/modules/roles/roles.service.ts(목록 · 만들기 · 수정 · 이동 구간 재번호 · 쓰는 중 409 ·
@@ -108,12 +108,13 @@ export class AdminRolesService {
     @Inject(ADMIN_ACCOUNTS_CONFIG) private readonly config: ResolvedAccountsConfig,
     // 🔴 @Optional — AdminAuthModule 이 빠진 앱이 DI 해석 오류가 아니라 모듈 기동 검사의 문구로 멈추게(2c R2 와 같은 이유)
     @Optional() private readonly reauthService?: AdminReauthService,
-    // 🔴 IP 접근 제어 모듈이 있으면 잔존 셈이 IP 층을 본다(2f-1 스펙 P3) — 전역 모듈의 표시 토큰, 없으면 undefined
-    @Optional() @Inject(IP_ACCESS_ENABLED) private readonly ipAccess?: boolean,
+    // 🔴 IP 를 아는 잔존을 켰으면 셈이 IP 층을 본다 — 전역 IP 모듈이 옵션 ipAccess.requireReachableSuperAdmin 으로 내는 토큰,
+    //    모듈이 없으면 undefined(2026-12-09 옵션 스펙 O4. 0.15.0 까지는 모듈 표시 토큰 IP_ACCESS_ENABLED — 2f-1 스펙 P3)
+    @Optional() @Inject(IP_REACHABLE_SUPER_ADMIN) private readonly reachableSuperAdmin?: boolean,
   ) {}
 
   private get survival(): SurvivalCount {
-    return { ipAware: this.ipAccess === true }
+    return { ipAware: this.reachableSuperAdmin === true }
   }
 
   async list(): Promise<{ items: AdminRoleView[] }> {

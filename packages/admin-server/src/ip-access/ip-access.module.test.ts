@@ -6,7 +6,7 @@ import { AdminAuthModule } from '../auth/admin-auth.module.js'
 import type { AdminServerOptions } from '../options.js'
 import { TEST_JWT_SECRET } from '../test-support/auth.js'
 import { createHttpApp } from '../test-support/http.js'
-import { ADMIN_ACCESS_POLICY, IP_ACCESS_ENABLED } from '../tokens.js'
+import { ADMIN_ACCESS_POLICY, IP_ACCESS_ENABLED, IP_REACHABLE_SUPER_ADMIN } from '../tokens.js'
 import { IpAccessPolicy } from './ip-access.policy.js'
 import { AdminIpAccessModule } from './ip-access.module.js'
 
@@ -57,6 +57,17 @@ describe('AdminIpAccessModule 배선', () => {
     const app = await boot([AdminIpAccessModule, AdminAuthModule])
     expect(app.get(ADMIN_ACCESS_POLICY)).toBeInstanceOf(IpAccessPolicy)
     expect(app.get(IP_ACCESS_ENABLED)).toBe(true)
+  })
+
+  it('🔴 IP 를 아는 잔존 토큰은 옵션을 따른다 — 기본 false · 켜면 true, 모듈 표시 토큰은 늘 true(2026-12-09 옵션 스펙 O4)', async () => {
+    const off = await boot([AdminIpAccessModule, AdminAuthModule])
+    expect(off.get(IP_REACHABLE_SUPER_ADMIN)).toBe(false)
+    expect(off.get(IP_ACCESS_ENABLED)).toBe(true)
+    const on = await boot([AdminAuthModule, AdminIpAccessModule], {
+      ipAccess: { requireReachableSuperAdmin: true },
+    })
+    expect(on.get(IP_REACHABLE_SUPER_ADMIN)).toBe(true)
+    expect(on.get(IP_ACCESS_ENABLED)).toBe(true)
   })
 
   it('🔴 AdminAuthModule 없이는 뜨지 않는다 — DI 오류가 아니라 이 문구로', async () => {

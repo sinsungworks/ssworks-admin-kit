@@ -19,7 +19,8 @@ import { IP_ACCESS_MESSAGES } from './errors.js'
 import { AdminIpAccessService } from './ip-access.service.js'
 
 // 🔴 IP 쓰기의 잠금(2f-1 스펙 §5-3 · §5-4 · §5-5 · §9-2 r1~r3). 공개 서비스 메서드를 거친다 — 부품을 따로 부르면 순서 회귀를
-//    못 잡는다. 요청자는 일반 관리자라 잔존 셈은 늘 이미 0 이다(전권자 없음 — 잔존은 통과, 가드는 그대로 잡는다).
+//    못 잡는다. 요청자는 일반 관리자라 잔존 셈은 늘 이미 0 이다(전권자 없음 — 잔존은 통과, 가드는 그대로 잡는다). 가드 행
+//    순서는 잔존 옵션(ipAccess.requireReachableSuperAdmin)과 무관해 가드 · r2 는 꺼짐 · 켜짐 둘 다 잰다.
 
 let t: TestDatabase
 let a: SeededUser
@@ -43,48 +44,71 @@ beforeEach(async () => {
 })
 
 const principal = (user: SeededUser) => testPrincipal(user.userNo, ['setting.ipAccess:write'])
-const service = (db: TestDatabase['db'] = t.db) =>
-  new AdminIpAccessService(db, ipAccessConfig(), undefined)
+/** reachable — 옵션 ipAccess.requireReachableSuperAdmin. 기본 꺼짐(셈 없이 가드만) · 켜짐(IP 를 아는 잔존) 둘 다 가드를 잡는다 */
+const service = (db: TestDatabase['db'] = t.db, reachable = false) =>
+  new AdminIpAccessService(
+    db,
+    ipAccessConfig(false, 'req.ip', { requireReachableSuperAdmin: reachable }),
+    undefined,
+  )
+
+/** 🔴 가드 행 순서는 잔존 옵션과 무관하다(2026-12-09 옵션 스펙 O2 ①) — 꺼짐 · 켜짐을 같은 시험으로 잰다 */
+const SURVIVAL_MODES = [
+  ['잔존 옵션 꺼짐(기본)', false],
+  ['잔존 옵션 켜짐', true],
+] as const
 
 function codeOf(error: unknown): string | undefined {
   return error instanceof BusinessError ? error.code : undefined
 }
 
-describe('🔴 IP 쓰기 셋은 잔존 가드 행을 잡는다 — 읽기는 잡지 않는다', () => {
-  it('만들기 · 수정 · 삭제는 가드를 쥔 동안 기다리고, 목록 · 미리보기는 기다리지 않는다', async () => {
-    const [v4, v6] = await resetIpRules(t.db)
-    const writes: [string, () => Promise<unknown>][] = [
-      [
-        'create',
-        () =>
-          service().create(
-            { scopeType: 'global', scopeRefNo: null, cidr: '172.16.0.0/12' },
-            principal(a),
-            A_IP,
-          ),
-      ],
-      [
-        'update',
-        () => service().update(v6!, { description: '가드', revision: 0 }, principal(a), A_IP),
-      ],
-      ['remove', () => service().remove(v6!, { revision: 1 }, principal(a), A_IP)],
-    ]
-    for (const [name, write] of writes) {
-      const { waited, result } = await underHeld(t, holdGuard(GUARD_LOCK_SUPER_ADMIN), write)
-      expect(waited, name).toBe(true)
-      if (!result.ok) throw result.error
-    }
-    const reads: [string, () => Promise<unknown>][] = [
-      ['list', () => service().list()],
-      ['preview', () => service().preview({ op: 'delete', ruleNo: v4! }, principal(a), A_IP)],
-    ]
-    for (const [name, read] of reads) {
-      const { waited, result } = await underHeld(t, holdGuard(GUARD_LOCK_SUPER_ADMIN), read)
-      expect(waited, name).toBe(false)
-      if (!result.ok) throw result.error
-    }
-  })
-})
+describe.each(SURVIVAL_MODES)(
+  '🔴 IP 쓰기 셋은 잔존 가드 행을 잡는다 — 읽기는 잡지 않는다(%s)',
+  (_mode, reachable) => {
+    it('만들기 · 수정 · 삭제는 가드를 쥔 동안 기다리고, 목록 · 미리보기는 기다리지 않는다', async () => {
+      const [v4, v6] = await resetIpRules(t.db)
+      const writes: [string, () => Promise<unknown>][] = [
+        [
+          'create',
+          () =>
+            service(t.db, reachable).create(
+              { scopeType: 'global', scopeRefNo: null, cidr: '172.16.0.0/12' },
+              principal(a),
+              A_IP,
+            ),
+        ],
+        [
+          'update',
+          () =>
+            service(t.db, reachable).update(
+              v6!,
+              { description: '가드', revision: 0 },
+              principal(a),
+              A_IP,
+            ),
+        ],
+        ['remove', () => service(t.db, reachable).remove(v6!, { revision: 1 }, principal(a), A_IP)],
+      ]
+      for (const [name, write] of writes) {
+        const { waited, result } = await underHeld(t, holdGuard(GUARD_LOCK_SUPER_ADMIN), write)
+        expect(waited, name).toBe(true)
+        if (!result.ok) throw result.error
+      }
+      const reads: [string, () => Promise<unknown>][] = [
+        ['list', () => service(t.db, reachable).list()],
+        [
+          'preview',
+          () => service(t.db, reachable).preview({ op: 'delete', ruleNo: v4! }, principal(a), A_IP),
+        ],
+      ]
+      for (const [name, read] of reads) {
+        const { waited, result } = await underHeld(t, holdGuard(GUARD_LOCK_SUPER_ADMIN), read)
+        expect(waited, name).toBe(false)
+        if (!result.ok) throw result.error
+      }
+    })
+  },
+)
 
 describe.each([
   ['ON', true],
@@ -145,7 +169,7 @@ describe.each([
   })
 })
 
-describe('🔴 (r2) IP 쓰기끼리 가드에서 줄을 선다', () => {
+describe.each(SURVIVAL_MODES)('🔴 (r2) IP 쓰기끼리 가드에서 줄을 선다(%s)', (_mode, reachable) => {
   it('각자는 자기 잠금을 통과하는 삭제 둘(서로를 살리는 global 행) — 뒤의 쪽이 409, 행 하나가 남는다', async () => {
     const [toA, toB] = await resetIpRules(t.db, [
       { scopeType: 'global', cidr: '10.0.0.0/8' },
@@ -157,8 +181,8 @@ describe('🔴 (r2) IP 쓰기끼리 가드에서 줄을 선다', () => {
       holdGuard(GUARD_LOCK_SUPER_ADMIN),
       () =>
         Promise.all([
-          settle(service().remove(toB!, { revision: 0 }, principal(a), A_IP)),
-          settle(service().remove(toA!, { revision: 0 }, principal(b), B_IP)),
+          settle(service(t.db, reachable).remove(toB!, { revision: 0 }, principal(a), A_IP)),
+          settle(service(t.db, reachable).remove(toA!, { revision: 0 }, principal(b), B_IP)),
         ]),
       { expectWait: true, waiters: 2 },
     )
