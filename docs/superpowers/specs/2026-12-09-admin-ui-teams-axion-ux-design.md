@@ -409,4 +409,6 @@ happy-dom 은 끌기 · 휴지통 · 모양 · 레이아웃을 못 잰다. 패�
 - Task 5 후속(Task 4 리뷰) — 팀 이름의 포인터 커서는 편집 모드 밖에서만(루트 클래스 `team-tree--viewing`) · 초안 행의 `before-drag-start` 도 끄는 팀을 비운다(Task 4 리뷰 → Task 5).
 - Task 7 `TeamUserList` — 이미 버린 요청(`mine !== seq`)의 실패에는 `ApiError.handled` 를 표시한다 → 치는 대로 검색은 앞 검색을 흔히 버리는데, 사용자가 이미 떠난 검색의 실패가 전역 토스트로 뜨던 것을 막는다. `keyCode === 229` 의 Enter 도 무시한다 → Safari 는 한글 조합을 끝내는 Enter 에서 `isComposing` 이 거짓이다(Task 7).
 - Task 7 시험 기반 — `installIntersectionObserver().roots(selector?)` 가 관찰 대상 요소로 거른다 → Vuetify 가 자기 IntersectionObserver 를 따로 만든다. `useCompact` 의 resize 시험은 `await nextTick()` 이 필요하다 → Vuetify display 상태가 watchEffect 로 갱신된다(Task 7).
-- Task 1 · 2 · 4 · 6 — 정정할 만한 변경 없음. 브라우저 확인의 정정은 Task 9 가 더한다.
+- Task 1 · 2 · 4 · 6 — 정정할 만한 변경 없음. 브라우저 확인의 정정은 아래 Task 9 줄이다.
+- Task 9 휴지통(브라우저 확인) — `TeamTrash` 는 `dragenter` 도 `dragover` 와 같은 처리기로 받는다(§4-2-1 #5 의 「`dragover`(`preventDefault`)」 를 「`dragenter` · `dragover`」 로) → Chrome 은 취소된 `dragenter` 로 놓을 곳을 정한다. `dragover` 만 취소하면 빨리 끌어 들어와 다음 `dragover` 전에 놓을 때 `drop` 이 오지 않아 삭제 확인이 뜨지 않았다(끌기 기록: 휴지통 `dragenter` 뒤 `dragover` 없이 `dragend`). he-tree 는 자기 놓을 곳에서 `dragenter` 를 취소해 트리 안 놓기는 멀쩡했다(커밋 `4a334f1`).
+- Task 9 `useCompactPane`(브라우저 확인) — `open` 은 보이는 칸이 아니라 **쿼리**와 견준다 → 링크로 닿을 수 없는 칸(`?pane=user`)에 들어와 앞 칸이 보이는 중에 팀을 고르면 보이는 칸이 이미 `members` 라 `open('members')` 가 아무것도 하지 않아 주소가 `?pane=user` 로 남았다. 보이던 칸과 어긋난 기록은 push 대신 replace 로 바꿔 끼운다(§4-6 에 더함 · 커밋 `69a6942`).
