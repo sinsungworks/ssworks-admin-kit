@@ -12,8 +12,10 @@
    - `TeamMoveDialog` 의 `@confirm` 값이 `parentTeamNo` 에서 `TeamPlacement`(`{ parentTeamNo, beforeTeamNo }`)로 바뀌었다. `TeamMoveDialogBindings.onConfirm` 도 같다. `v-bind="teams.moveDialog.value"` 로만 쓰면 고칠 것이 없다.
    - `TeamUserListMessages.searchButton` 을 없앴다(검색 단추가 없다) — 이 키를 넘기던 `messages` 에서 지운다.
    - `TeamUserQuery.keyword` 의 뜻이 「마지막으로 제출한 검색어」 에서 「칸에 보이는 글자(앞뒤 공백 제거)」 로 바뀌었다 — 치는 대로(300ms 멈추면) 요청이 간다. 서버는 그대로다.
+   - `TeamTreeMessages` 에 필수 키 `moveUp` · `moveDown` · `editStart` · `editEnd` · `trash` 가 더해졌다 — `messages` prop 은 `Partial` 이라 일부만 덮는 쪽은 그대로지만, `TeamTreeMessages` 전체 객체를 손으로 만드는 코드(`DEFAULT_TEAM_TREE_MESSAGES` 를 펼치지 않는 경우)는 다섯 키를 채운다.
    - admin-shared `TeamMoveTarget` 에 `siblings` 가 더해졌다 — `TeamMoveTarget` 을 손으로 만드는 코드(시험 등)는 채운다.
 3. 바뀐 기본 동작 — 화면에서 확인한다.
+   - `useTeamTree().startCreate(…)` 가 편집 모드도 함께 켠다.
    - 평소 트리는 고르기만 한다. ⋮ 메뉴 · 끌기 · 휴지통은 트리 아래 [팀 편집] 으로 들어가는 편집 모드에서만이다(`useTeamTree().editing` — `v-bind="teams.tree.value"` 에 실린다). 편집 모드에서는 검색이 꺼지고 행을 눌러도 고르지 않는다.
    - `TeamTree` 의 `draggable` 기본이 `true` 이고 뜻이 「편집 모드에서 끌기 허용」 이다 — `<TeamTree … draggable />` 는 둬도 되고 지워도 된다.
    - `showOrderButtons` 기본이 `false` 이고 켜도 편집 모드에서만 보인다. 키보드 사용자의 기본 길은 ⋮ 의 위로 · 아래로 · 다른 팀 아래로 이동…이다.

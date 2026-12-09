@@ -233,7 +233,7 @@ export interface TeamTreeMessages {
 | `v-model`(`modelValue`)                                       | 고른 팀 `bigint \| null`. 기본 `null`                                                  |
 | `canWrite`                                                    | 기본 `false`(권한 가드 fail-closed 규약)                                               |
 | `busy` · `loading` · `loadFailed`                             | 기본 `false`                                                                           |
-| `draggable`                                                   | 기본 `false`                                                                           |
+| `draggable`                                                   | 기본 `false` ⛔ 정정 → 축 UX 스펙: 기본 `true`, 뜻은 「편집 모드에서 끌기 허용」       |
 | `showOrderButtons`                                            | 행의 ↑↓ 버튼. 기본 `true`(§11 R13) ⛔ 정정 → 축 UX 스펙: 기본 `false`, 편집 모드에서만 |
 | `topLevel`                                                    | 최상위 사이에 놓기 · 최상위 초안 행. 기본 `false`                                      |
 | `canAct?(node, action)`                                       | 메서드 꼴. 기본 모두 허용                                                              |
