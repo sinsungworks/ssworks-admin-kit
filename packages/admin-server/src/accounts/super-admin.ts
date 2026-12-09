@@ -108,7 +108,9 @@ export function assertSuperAdminSurvives(before: number, after: number): void {
 /**
  * 잔존을 줄일 수 있는 쓰기를 감싼다 — 센티넬(첫 문장) → lock() → 전 셈 → write(locked) → 후 셈 → 판정(던지면 롤백)
  * 🔴 호출자는 트랜잭션의 첫 호출로 부른다 — 앞선 SELECT(revision 확인 등)가 읽기 뷰를 먼저 열면 셈이 낡는다
- * 🔴 count 는 부르는 쪽이 정한다 — 역할 · 사용자는 표시 토큰 유무, IP 쓰기는 늘 { ipAware: true }(2f-1 스펙 P3)
+ * 🔴 count 는 부르는 쪽이 정한다 — 역할 · 사용자는 토큰 IP_REACHABLE_SUPER_ADMIN, IP 쓰기는 옵션
+ *    `ipAccess.requireReachableSuperAdmin` 이 켜졌을 때만 이것으로 { ipAware: true }(꺼지면 withSuperAdminGuard — 2026-12-09
+ *    옵션 스펙 O2 · O4. 0.15.0 까지는 2f-1 스펙 P3 대로 IP 모듈이 있으면 늘 켜짐)
  */
 export async function withSuperAdminSurvival<L, T>(
   trx: Transaction<AdminDatabase>,
@@ -121,4 +123,18 @@ export async function withSuperAdminSurvival<L, T>(
   const result = await steps.write(locked)
   assertSuperAdminSurvives(before, await countSuperAdmins(trx, count))
   return result
+}
+
+/**
+ * 셈 없이 가드 행 순서만 — 센티넬(첫 문장) → lock() → write(locked). 잔존을 보지 않지만 다른 잔존 쓰기 · IP 쓰기와 같은
+ * 행에서 줄을 서야 하는 쓰기가 쓴다(IP 쓰기 · `ipAccess.requireReachableSuperAdmin` 꺼짐 — 2026-12-09 옵션 스펙 O2 ①).
+ * 🔴 IP 쓰기의 자기 잠금 판정(쓴 뒤 비잠금 읽기)이 다른 IP 쓰기의 커밋을 보려면 IP 쓰기끼리 가드에서 줄을 서야 한다 — 셈이
+ *    없다고 가드까지 빼면 동시에 각자 통과하는 두 변경이 함께 커밋되어 둘 다 잠긴다(2f-1 §9-2 r2).
+ */
+export async function withSuperAdminGuard<L, T>(
+  trx: Transaction<AdminDatabase>,
+  steps: LockedWrite<L, T>,
+): Promise<T> {
+  await lockSuperAdminGuard(trx)
+  return steps.write(await steps.lock())
 }

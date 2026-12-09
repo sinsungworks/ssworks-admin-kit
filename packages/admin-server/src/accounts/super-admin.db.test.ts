@@ -12,6 +12,7 @@ import {
   GUARD_LOCK_SUPER_ADMIN,
   countSuperAdmins,
   lockSuperAdminGuard,
+  withSuperAdminGuard,
   withSuperAdminSurvival,
 } from './super-admin.js'
 
@@ -318,5 +319,73 @@ describe('withSuperAdminSurvival 경합', () => {
       .where('roleNo', '=', roleB)
       .executeTakeFirstOrThrow()
     expect(readJsonColumn(b.permissions)).toEqual(['*'])
+  })
+})
+
+describe('withSuperAdminGuard — 셈 없이 가드 행 순서만(2026-12-09 옵션 스펙 O2 ①)', () => {
+  it('🔴 가드 행을 쥔 동안 기다린다 — 잔존 쓰기 · 다른 IP 쓰기와 줄을 선다 · lock() 의 값이 write 의 인자다', async () => {
+    const result = await whileHeld(
+      t,
+      (connection) =>
+        connection.query(
+          `select lock_name from guard_locks where lock_name = 'superAdminSurvival' for update`,
+        ),
+      () =>
+        t.db.transaction().execute((trx) =>
+          withSuperAdminGuard(trx, {
+            lock: async () => 'locked',
+            write: async (locked) => `${locked} → written`,
+          }),
+        ),
+      { expectWait: true },
+    )
+    if (!result.ok) throw result.error
+    expect(result.value).toBe('locked → written')
+  })
+
+  it('셈하지 않는다 — 마지막 전체 권한 재직자를 없애는 쓰기도 통과한다(잔존은 부르는 쪽이 고른다)', async () => {
+    const w = await createTestDatabase()
+    try {
+      const role = await seedRole(w.db, { roleName: 'guard-only-star', permissions: ['*'] })
+      const last = await seedUser(w.db, { roleNo: role })
+      expect(await count(w.db)).toBe(1)
+      await w.db.transaction().execute((trx) =>
+        withSuperAdminGuard(trx, {
+          lock: async () => last.userNo,
+          write: (userNo) =>
+            trx
+              .updateTable('users')
+              .set({ resignAt: new Date() })
+              .where('userNo', '=', userNo)
+              .execute(),
+        }),
+      )
+      expect(await count(w.db)).toBe(0)
+    } finally {
+      await w.drop()
+    }
+  })
+
+  it('센티넬 행이 없으면 500 — 잠금 단계 · 쓰기 전에 멈춘다', async () => {
+    const w = await createTestDatabase()
+    try {
+      await w.db.deleteFrom('guardLocks').where('lockName', '=', GUARD_LOCK_SUPER_ADMIN).execute()
+      const reached: string[] = []
+      const error = await w.db
+        .transaction()
+        .execute((trx) =>
+          withSuperAdminGuard(trx, {
+            lock: async () => reached.push('lock'),
+            write: async () => reached.push('write'),
+          }),
+        )
+        .catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(BusinessError)
+      expect((error as BusinessError).code).toBe(CommonErrorCodes.ERR_COMMON_INTERNAL)
+      expect((error as BusinessError).message).toBe(GUARD_MESSAGES.missing)
+      expect(reached).toEqual([])
+    } finally {
+      await w.drop()
+    }
   })
 })
