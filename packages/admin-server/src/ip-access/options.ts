@@ -34,6 +34,15 @@ export interface AdminIpExtraScope<DB extends AdminDatabase = AdminDatabase> {
 export interface AdminIpAccessOptions {
   /** 관리자 밖 주체에 거는 IP 규칙 범위. 없거나 비면 지금과 같다 */
   extraScopes?: readonly AdminIpExtraScope[]
+  /**
+   * IP 를 아는 전권자 잔존(2026-12-09 옵션 스펙 O1). 켜면 전체 권한(`'*'`) 재직자 중 **적용 층이 global 인**(사용자 · 팀
+   * 규칙에 좁혀지지 않은) 사람이 한 명은 남아야 한다 — 그 수를 0 으로 만드는 IP 규칙 쓰기 · 역할 수정 · 삭제 · 사용자의
+   * 역할 · 팀 변경 · 퇴사가 409 `lastSuperAdmin`(0.15.0 까지의 고정 동작).
+   *
+   * 기본 `false` — 역할 · 사용자 쓰기는 IP 를 모르는 잔존(재직 ∧ `'*'` 한 명 이상)만 지키고, IP 규칙 쓰기는 잔존을 보지
+   * 않는다. 🔴 그러면 전권자 전원이 사용자 · 팀 규칙에 묶일 수 있고 그때 복구는 SQL 이다. 자기 잠금 409 는 둘 다 그대로다.
+   */
+  requireReachableSuperAdmin?: boolean
 }
 
 export interface ResolvedIpExtraScope {
@@ -49,9 +58,11 @@ export interface ResolvedIpAccessConfig {
   readonly clientIp: AdminClientIpSource
   /** 등록된 확장 범위 — 이름 → 설정(옵션 순서). 비었으면 지금과 같다 */
   readonly extraScopes: ReadonlyMap<string, ResolvedIpExtraScope>
+  /** IP 를 아는 전권자 잔존 — 옵션이 없으면 false(2026-12-09 옵션 스펙 O1) */
+  readonly requireReachableSuperAdmin: boolean
 }
 
-const OPTION_KEYS: readonly string[] = ['extraScopes']
+const OPTION_KEYS: readonly string[] = ['extraScopes', 'requireReachableSuperAdmin']
 const SCOPE_KEYS: readonly string[] = ['type', 'wholeScope', 'target']
 
 /** 🔴 기동에서 멈춘다: reauth 가 boolean 이 아님, clientIp 가 두 값 밖, ipAccess 형식 밖(문제를 모아 한 번에) */
@@ -64,19 +75,28 @@ export function resolveIpAccessConfig(
   return Object.freeze({
     reauth: options.reauth === true,
     clientIp: resolveClientIpSource(options.clientIp),
-    extraScopes: resolveExtraScopes(options.ipAccess),
+    ...resolveIpAccessOptions(options.ipAccess),
   })
 }
 
-function resolveExtraScopes(raw: unknown): ReadonlyMap<string, ResolvedIpExtraScope> {
+function resolveIpAccessOptions(
+  raw: unknown,
+): Pick<ResolvedIpAccessConfig, 'extraScopes' | 'requireReachableSuperAdmin'> {
   const scopes = new Map<string, ResolvedIpExtraScope>()
-  if (raw === undefined) return scopes
+  if (raw === undefined) return { extraScopes: scopes, requireReachableSuperAdmin: false }
   const problems: string[] = []
+  let requireReachableSuperAdmin = false
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    problems.push('ipAccess 는 { extraScopes } 객체여야 한다')
+    problems.push('ipAccess 는 { extraScopes, requireReachableSuperAdmin } 객체여야 한다')
   } else {
     for (const key of Object.keys(raw)) {
       if (!OPTION_KEYS.includes(key)) problems.push(`ipAccess 에 모르는 키: ${key}`)
+    }
+    const reachable = (raw as { requireReachableSuperAdmin?: unknown }).requireReachableSuperAdmin
+    if (reachable !== undefined && typeof reachable !== 'boolean') {
+      problems.push('ipAccess.requireReachableSuperAdmin 는 true · false 여야 한다')
+    } else {
+      requireReachableSuperAdmin = reachable === true
     }
     const list = (raw as { extraScopes?: unknown }).extraScopes
     if (list !== undefined && !Array.isArray(list)) {
@@ -100,7 +120,7 @@ function resolveExtraScopes(raw: unknown): ReadonlyMap<string, ResolvedIpExtraSc
   if (problems.length > 0) {
     throw new Error(`AdminIpAccessModule 의 ipAccess 옵션이 맞지 않다 — ${problems.join(' / ')}`)
   }
-  return scopes
+  return { extraScopes: scopes, requireReachableSuperAdmin }
 }
 
 function resolveExtraScope(
