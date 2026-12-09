@@ -183,12 +183,14 @@ export {
   findTeamPlacement,
   siblingMove,
   moveTargets,
+  beforeTeamNoAfter,
   toDisplayOrderMove,
   indentTeamName,
   TEAM_INDENT_UNIT,
   TEAM_BRANCH_MARK,
   type TeamTreeRow,
   type TeamMoveTarget,
+  type TeamSibling,
   type TeamPlacement,
 } from './team-tree.js'
 
