@@ -3607,16 +3607,14 @@ describe('TeamUserList — 치는 대로 검색(A12)', () => {
     await flushPromises()
   }
   function pressEnter(isComposing = false) {
-    document
-      .querySelector('input[name="userId"]')!
-      .dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Enter',
-          bubbles: true,
-          cancelable: true,
-          isComposing,
-        }),
-      )
+    document.querySelector('input[name="userId"]')!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+        isComposing,
+      }),
+    )
   }
 
   it('치고 300ms 멈추면 첫 쪽부터 다시 — 그 전엔 부르지 않는다', async () => {
@@ -5582,12 +5580,10 @@ Co-Authored-By: Claude <noreply@anthropic.com>"
         )
         const start = (q.page - 1) * q.itemsPerPage
         return {
-          items: hit
-            .slice(start, start + q.itemsPerPage)
-            .map((m) => ({
-              ...m,
-              teamName: rows.find((r) => r.teamNo === m.teamNo)?.teamName ?? null,
-            })),
+          items: hit.slice(start, start + q.itemsPerPage).map((m) => ({
+            ...m,
+            teamName: rows.find((r) => r.teamNo === m.teamNo)?.teamName ?? null,
+          })),
           total: hit.length,
         }
       },
