@@ -202,6 +202,10 @@ export { default as PasswordChangeForm } from './components/password/PasswordCha
 export { default as TeamTree } from './components/team/TeamTree.vue'
 export { default as TeamMoveDialog } from './components/team/TeamMoveDialog.vue'
 export {
+  DEFAULT_TEAM_MOVE_DIALOG_MESSAGES,
+  type TeamMoveDialogMessages,
+} from './components/team/team-move-dialog.js'
+export {
   DEFAULT_TEAM_TREE_MESSAGES,
   type TeamAction,
   type TeamEdit,
