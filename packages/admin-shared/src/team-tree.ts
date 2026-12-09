@@ -24,6 +24,12 @@ export interface TeamTreeRow {
   nextSiblingTeamNo: bigint | null
 }
 
+/** 이동 창의 「위치」 선택지 — 그 상위 팀 아래 형제 하나 */
+export interface TeamSibling {
+  teamNo: bigint
+  teamName: string
+}
+
 export interface TeamMoveTarget {
   /** null = 최상위 */
   parentTeamNo: bigint | null
@@ -32,6 +38,8 @@ export interface TeamMoveTarget {
   /** 들여쓴 표시 이름. 최상위면 '최상위' */
   title: string
   depth: number
+  /** 그 상위 팀 아래 형제(정렬 순서) — 옮기는 팀 자신은 뺀다. 「최상위」 면 최상위 팀들 */
+  siblings: TeamSibling[]
 }
 
 /** 그 팀의 지금 자리 — 상위 팀(최상위면 null)과 바로 뒤 형제(막내면 null) */
@@ -158,18 +166,26 @@ export function siblingMove(
 }
 
 /**
- * "옮기기" 선택지 — 조직도 순서 · 들여쓴 제목.
- * 🔴 자기 자신 · 자기 하위 팀(순환) · 지금 상위 팀 · `canReceive` 가 거짓인 팀을 뺀다.
+ * "옮기기" 선택지 — 조직도 순서 · 들여쓴 제목 · 후보마다 형제 목록(이동 창의 「위치」).
+ * 🔴 자기 자신 · 자기 하위 팀(순환) · `canReceive` 가 거짓인 팀을 뺀다.
+ * 🔴 지금 상위 팀은 `includeCurrentParent` 일 때만 넣고, 그때는 `canReceive` 를 보지 않는다 — 같은 상위 안에서 원하는
+ *    자리로 옮기는 키보드의 유일한 길이다(축 UX 스펙 A10 — 같은 상위 안 끌기가 하위 팀 추가 판정을 안 보는 것과 같은 규칙).
+ *    「최상위」 는 `includeCurrentParent` 면 `topLevel || 이미 최상위`, 아니면 `topLevel && 최상위가 아님`.
  */
 export function moveTargets(
   nodes: readonly AdminTeamNode[],
   teamNo: bigint,
-  options: { topLevel?: boolean; canReceive?: (node: AdminTeamNode) => boolean } = {},
+  options: {
+    topLevel?: boolean
+    canReceive?: (node: AdminTeamNode) => boolean
+    includeCurrentParent?: boolean
+  } = {},
 ): TeamMoveTarget[] {
   const sorted = sortTeamTree(nodes)
   const at = locate(sorted, teamNo)
   if (at == null) return []
   const currentParent = at.parent?.teamNo ?? null
+  const includeCurrent = options.includeCurrentParent === true
   const byNo = new Map<bigint, AdminTeamNode>()
   const index = (list: readonly AdminTeamNode[]) =>
     list.forEach((node) => {
@@ -177,23 +193,56 @@ export function moveTargets(
       index(node.children)
     })
   index(sorted)
+  const siblingsOf = (list: readonly AdminTeamNode[]): TeamSibling[] =>
+    list
+      .filter((node) => node.teamNo !== teamNo)
+      .map((node) => ({ teamNo: node.teamNo, teamName: node.teamName }))
 
   const targets: TeamMoveTarget[] = []
-  if (options.topLevel === true && currentParent !== null) {
-    targets.push({ parentTeamNo: null, teamName: null, title: '최상위', depth: 0 })
+  const topAllowed = includeCurrent
+    ? options.topLevel === true || currentParent === null
+    : options.topLevel === true && currentParent !== null
+  if (topAllowed) {
+    targets.push({
+      parentTeamNo: null,
+      teamName: null,
+      title: '최상위',
+      depth: 0,
+      siblings: siblingsOf(sorted),
+    })
   }
   for (const row of flattenTeamTree(sorted)) {
-    if (row.teamNo === teamNo || row.teamNo === currentParent || contains(at.node, row.teamNo))
+    if (row.teamNo === teamNo || contains(at.node, row.teamNo)) continue
+    const node = byNo.get(row.teamNo)!
+    if (row.teamNo === currentParent) {
+      if (!includeCurrent) continue
+    } else if (options.canReceive && !options.canReceive(node)) {
       continue
-    if (options.canReceive && !options.canReceive(byNo.get(row.teamNo)!)) continue
+    }
     targets.push({
       parentTeamNo: row.teamNo,
       teamName: row.teamName,
       title: indentTeamName(row.teamName, row.depth),
       depth: row.depth,
+      siblings: siblingsOf(node.children),
     })
   }
   return targets
+}
+
+/**
+ * 이동 창의 「위치」 → 기준 형제 번호(O3). `afterTeamNo` null = 「맨 앞」 → 첫 형제(형제가 없으면 null),
+ * 「A 다음」 → A 의 다음 형제(A 가 막내면 null = 맨 끝).
+ * 🔴 `siblings` 에 없는 번호는 던진다 — 킷 화면이 만들지 않는 값이다(소비자 결함).
+ */
+export function beforeTeamNoAfter(
+  siblings: readonly TeamSibling[],
+  afterTeamNo: bigint | null,
+): bigint | null {
+  if (afterTeamNo === null) return siblings[0]?.teamNo ?? null
+  const at = siblings.findIndex((sibling) => sibling.teamNo === afterTeamNo)
+  if (at < 0) throw new Error(`beforeTeamNoAfter: 팀 ${afterTeamNo} 은 형제 목록에 없다`)
+  return siblings[at + 1]?.teamNo ?? null
 }
 
 /**

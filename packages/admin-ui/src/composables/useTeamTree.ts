@@ -9,13 +9,16 @@ import {
 } from 'vue'
 import {
   TEAM_NAME_MAX_LENGTH,
+  findTeamPlacement,
   flattenTeamTree,
   moveTargets,
+  sortTeamTree,
   type AdminTeamCreate,
   type AdminTeamMove,
   type AdminTeamNode,
   type AdminTeamRename,
   type TeamMoveTarget,
+  type TeamPlacement,
   type TeamTreeRow,
 } from '@ssworks/admin-shared'
 import { ApiError } from '../api/error.js'
@@ -36,11 +39,13 @@ import { useWriteFlow, type ConfirmDialogBindings } from './useWriteFlow.js'
 // 바꾼 점:
 //  ① 페이지에 흩어진 상태를 composable 하나로. 확인 관문은 3a `useWriteFlow` 를 쓴다.
 //  ② 동작은 어댑터에 준 것만 생긴다(3c ④-A1 과 같은 규칙, 3d 스펙 D12).
-//  ③ 드래그 확인은 상위 팀이 바뀔 때만(3d ③). 취소 · 실패면 `resetKey` 를 올려 트리가 놓기 전 모양으로 돌아간다 —
-//     axion 은 트리를 서버에서 다시 읽어 펼침이 처음으로 돌아갔다.
+//  ③ 끌기는 실제로 옮겨졌으면 같은 상위 안이라도 확인한다(축 UX 스펙 A7 — 3d ③ 을 뒤집었다). 취소 · 실패면 `resetKey` 를
+//     올려 트리가 놓기 전 모양으로 돌아간다 — axion 은 트리를 서버에서 다시 읽어 펼침이 처음으로 돌아갔다.
 //  ④ 만들기 · 이름 바꾸기는 노드 안 입력칸(3d ⑦) — 그 상태(`edit`)를 여기서 가진다. 실패 문구는 입력칸 아래(D11).
 //  ⑤ 성공 문구는 `onDone` 으로 화면에 맡긴다(기본 문구를 실어 준다). hangang 의 `VAlert` 알림을 버렸다.
 //  ⑥ 재인증 · revision 은 없다 — 세 곳 모두 팀 쓰기에 없다.
+//  ⑦ 편집 모드(`editing`)를 여기서 가진다(축 UX 스펙 §2-1 ⑤ — axion 은 페이지가 `editMode` 를 들었다). 트리에서 오는 쓰기는
+//     핸들러 첫 줄에서 편집 모드를 다시 본다. 이동 창은 상위 팀과 위치를 고른다(지금 상위 팀도 후보 — A10).
 
 export type TeamDoneAction = 'create' | 'rename' | 'remove' | 'move' | 'reparent'
 
@@ -98,10 +103,13 @@ export interface TeamTreeBindings {
   busy: boolean
   loading: boolean
   loadFailed: boolean
+  /** 편집 모드 — `canWrite()` 가 거짓이면 늘 false */
+  editing: boolean
   topLevel: boolean
   canAct: (node: AdminTeamNode, action: TeamAction) => boolean
   edit: TeamEdit | null
   resetKey: number
+  onSetEditing: (on: boolean) => void
   onMove: (move: AdminTeamMove, source: TeamMoveSource) => void
   onReparent: (teamNo: bigint) => void
   onRemove: (teamNo: bigint) => void
@@ -117,9 +125,12 @@ export interface TeamMoveDialogBindings {
   modelValue: boolean
   'onUpdate:modelValue': (open: boolean) => void
   teamName: string
+  /** 지금 상위 팀 포함(A10) — 각 후보에 `siblings` */
   targets: readonly TeamMoveTarget[]
+  /** 옮기는 팀의 지금 자리(A11). 창이 닫혀 있으면 null */
+  current: TeamPlacement | null
   submitting: boolean
-  onConfirm: (parentTeamNo: bigint | null) => void
+  onConfirm: (placement: TeamPlacement) => void
 }
 
 export interface TeamTreeController {
@@ -131,11 +142,13 @@ export interface TeamTreeController {
   /** 쓰기 가능 — 페이지가 바깥에서 고를 수도 있다 */
   selected: Ref<bigint | null>
   selectedRow: ComputedRef<TeamTreeRow | null>
+  /** 편집 모드. 쓰기 가능 — 페이지가 [최상위 팀 추가] 를 편집 모드에서만 보일 때 읽는다 */
+  editing: Ref<boolean>
   submitting: Readonly<Ref<boolean>>
   tree: ComputedRef<TeamTreeBindings>
   moveDialog: ComputedRef<TeamMoveDialogBindings>
   confirmDialog: ComputedRef<ConfirmDialogBindings>
-  /** 페이지의 "최상위 팀 추가" 버튼용(topLevel 일 때 null) */
+  /** 페이지의 "최상위 팀 추가" 버튼용(topLevel 일 때 null). 입력칸이 열리면 편집 모드를 켠다 */
   startCreate: (parentTeamNo: bigint | null) => void
 }
 
@@ -153,17 +166,17 @@ export const DEFAULT_TEAM_MESSAGES: Readonly<TeamMessages> = Object.freeze<TeamM
     title: '팀 삭제',
     message: `${
       descendantCount > 0
-        ? `「${teamName}」과(와) 그 아래 팀 ${descendantCount}개를 함께 지웁니다.`
-        : `「${teamName}」을(를) 지웁니다.`
-    } 소속 계정이 있으면 지울 수 없습니다.`,
+        ? `「${teamName}」 팀과 모든 하위 팀을 삭제하시겠습니까?`
+        : `「${teamName}」 팀을 삭제하시겠습니까?`
+    } 소속 인원이 있으면 삭제할 수 없습니다. 먼저 다른 팀으로 옮기세요.`,
     confirmLabel: '삭제',
   }),
   moveConfirm: (teamName, parentTeamName) => ({
-    title: '팀 옮기기',
-    message: `「${teamName}」을(를) ${
+    title: '팀 이동',
+    message: `「${teamName}」 팀을 ${
       parentTeamName == null ? '최상위로' : `「${parentTeamName}」 아래로`
-    } 옮깁니다. 하위 팀과 소속 인원이 함께 옮겨집니다.`,
-    confirmLabel: '옮기기',
+    } 옮깁니다. 하위 팀과 소속 인원이 함께 이동합니다.`,
+    confirmLabel: '이동',
   }),
   nameRequired: '팀 이름을 입력하세요.',
   nameTooLong: (max) => `팀 이름은 ${max}자 이하로 정하세요.`,
@@ -193,6 +206,8 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
   const selected = ref<bigint | null>(null)
   const edit = ref<TeamEdit | null>(null)
   const resetKey = ref(0)
+  /** 편집 모드 — ⋮ · 끌기 · 휴지통 · 노드 안 입력칸은 이 안의 일이다(축 UX 스펙 §2-1 ⑤) */
+  const editing = ref(false)
   /** 🔴 응답 경합 — 쓰기 뒤 재조회와 첫 조회가 겹치면 먼저 보낸 느린 응답이 나중에 와서 이긴다(gise · hangang). */
   let loadSeq = 0
   /** 화면이 사라졌다 — 이후엔 요청도 입력칸 손질도 하지 않는다(`useWriteFlow` 와 같은 규칙) */
@@ -274,6 +289,15 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
     return hasAdapter(action) && (options.canAct?.(node, action) ?? true)
   }
 
+  /** 🔴 트리에서 오는 쓰기의 둘째 겹 — 편집 모드가 아니면 화면이 단추를 안 그려도 요청을 내지 않는다(§4-3 #2) */
+  const isEditing = (): boolean => editing.value && canWrite()
+
+  function setEditing(on: boolean): void {
+    // 끄기는 늘 받는다 — 켜기는 쓸 수 있을 때만(fail-closed)
+    if (on && !canWrite()) return
+    editing.value = on
+  }
+
   // ── 쓰기 ──────────────────────────────────────────────────────────
 
   /** 결과와 함께 요청이 실제로 나갔는지(관문 취소 · 진행 중 막힘이 아닌지)를 돌려준다 — 재조회는 나갔을 때만(D10) */
@@ -320,7 +344,7 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
     const rollback = () => {
       if (source === 'drag') resetKey.value += 1
     }
-    if (doMove == null || node == null || !canWrite() || !canAct(node, 'move')) return rollback()
+    if (doMove == null || node == null || !isEditing() || !canAct(node, 'move')) return rollback()
     const reparent = (rowByNo.value.get(move.teamNo)?.parentTeamNo ?? null) !== move.parentTeamNo
     if (reparent) {
       // 받는 쪽도 다시 본다 — 하위 팀 추가와 같은 판정(addChild ↔ create)
@@ -330,9 +354,9 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
       if (!receivable) return rollback()
     }
     const parentName = parentNameOf(move.parentTeamNo)
-    // 🔴 확인은 상위 팀이 바뀌는 드래그에만 — 하위 팀과 소속 인원이 통째로 다른 팀 밑으로 간다(3d ③)
+    // 🔴 끌기는 같은 상위 안이라도 확인한다(A7) — 실제로 옮겨진 끌기만 여기 온다(제자리는 트리가 내지 않는다, D8)
     const gate: Gate =
-      source === 'drag' && reparent
+      source === 'drag'
         ? {
             gate: 'confirm',
             reversible: true,
@@ -369,7 +393,7 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
   async function removeTeam(teamNo: bigint): Promise<void> {
     const doRemove = options.remove
     const node = nodeByNo.value.get(teamNo)
-    if (doRemove == null || node == null || !canWrite() || !canAct(node, 'remove')) return
+    if (doRemove == null || node == null || !isEditing() || !canAct(node, 'remove')) return
     const count = rowByNo.value.get(teamNo)?.descendantCount ?? 0
     const { ok, attempted } = await write(
       { gate: 'confirm', reversible: false, text: messages.removeConfirm(node.teamName, count) },
@@ -380,46 +404,73 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
     if (ok) await done('remove', teamNo, node.teamName, messages.removed(node.teamName))
   }
 
-  // ── 옮기기 대화상자 ───────────────────────────────────────────────
+  // ── 이동 창 ───────────────────────────────────────────────────────
 
   const moving = ref<bigint | null>(null)
   const moveOpen = ref(false)
 
+  /** 이동 창의 후보 — 지금 상위 팀 포함(A10), 받는 쪽은 하위 팀 추가와 같은 판정(addChild ↔ create) */
+  const destinationsOf = (teamNo: bigint): TeamMoveTarget[] =>
+    moveTargets(nodes.value, teamNo, {
+      topLevel,
+      canReceive: (target) => canAct(target, 'addChild'),
+      includeCurrentParent: true,
+    })
+
+  /** 그 팀의 지금 자리 — 서버가 준 순서가 아니라 화면 순서(정렬)로 읽는다 */
+  const placementOf = (teamNo: bigint): TeamPlacement | null =>
+    findTeamPlacement(sortTeamTree(nodes.value), teamNo)
+
   function openReparent(teamNo: bigint): void {
     const node = nodeByNo.value.get(teamNo)
-    if (node == null || busy.value || !canWrite() || !canAct(node, 'move')) return
+    if (node == null || busy.value || !isEditing() || !canAct(node, 'move')) return
     moving.value = teamNo
     moveOpen.value = true
   }
 
-  async function confirmReparent(parentTeamNo: bigint | null): Promise<void> {
+  async function confirmMove(placement: TeamPlacement): Promise<void> {
     const teamNo = moving.value
     const doMove = options.move
     const node = teamNo == null ? undefined : nodeByNo.value.get(teamNo)
-    if (teamNo == null || node == null || doMove == null || !canWrite()) return
+    if (teamNo == null || node == null || doMove == null || !isEditing()) return
     if (!canAct(node, 'move')) return
-    const allowed = moveTargets(nodes.value, teamNo, {
-      topLevel,
-      canReceive: (target) => canAct(target, 'addChild'),
-    }).map((target) => target.parentTeamNo)
-    if (!allowed.includes(parentTeamNo)) return
-    const move: AdminTeamMove = { teamNo, parentTeamNo, beforeTeamNo: null }
-    const parentName = parentNameOf(parentTeamNo)
+    // 창이 만들지 않는 값은 보내지 않는다 — 후보 밖 상위 팀 · 그 아래가 아닌 기준 형제
+    const target = destinationsOf(teamNo).find((t) => t.parentTeamNo === placement.parentTeamNo)
+    if (target == null) return
+    const before = placement.beforeTeamNo
+    if (before !== null && !target.siblings.some((sibling) => sibling.teamNo === before)) return
+    const now = placementOf(teamNo)
+    // 지금 자리면 헛 요청이다(A11)
+    if (now != null && now.parentTeamNo === placement.parentTeamNo && now.beforeTeamNo === before)
+      return
+    const reparent = (now?.parentTeamNo ?? null) !== placement.parentTeamNo
+    const move: AdminTeamMove = {
+      teamNo,
+      parentTeamNo: placement.parentTeamNo,
+      beforeTeamNo: before,
+    }
+    const parentName = parentNameOf(placement.parentTeamNo)
     const { ok, attempted } = await write({ gate: 'none' }, () => doMove(move))
     if (!attempted) return
     moveOpen.value = false
     await reload()
-    if (ok)
-      await done('reparent', teamNo, node.teamName, messages.reparented(node.teamName, parentName))
+    if (!ok) return
+    await done(
+      reparent ? 'reparent' : 'move',
+      teamNo,
+      node.teamName,
+      reparent ? messages.reparented(node.teamName, parentName) : messages.moved(node.teamName),
+    )
   }
 
   // ── 노드 안 입력칸 ────────────────────────────────────────────────
 
-  function startEdit(target: TeamEditTarget): void {
-    if (edit.value != null || busy.value || !canWrite()) return
+  /** 노드 안 입력칸을 연다 — 열었으면 true */
+  function startEdit(target: TeamEditTarget): boolean {
+    if (edit.value != null || busy.value || !canWrite()) return false
     if (target.kind === 'rename') {
       const node = nodeByNo.value.get(target.teamNo)
-      if (node == null || !canAct(node, 'rename')) return
+      if (node == null || !canAct(node, 'rename')) return false
       edit.value = {
         kind: 'rename',
         teamNo: target.teamNo,
@@ -427,13 +478,13 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
         pending: false,
         error: null,
       }
-      return
+      return true
     }
     if (target.parentTeamNo == null) {
-      if (!topLevel || options.create == null) return
+      if (!topLevel || options.create == null) return false
     } else {
       const parent = nodeByNo.value.get(target.parentTeamNo)
-      if (parent == null || !canAct(parent, 'addChild')) return
+      if (parent == null || !canAct(parent, 'addChild')) return false
     }
     edit.value = {
       kind: 'create',
@@ -442,6 +493,7 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
       pending: false,
       error: null,
     }
+    return true
   }
 
   function inputEdit(name: string): void {
@@ -556,10 +608,12 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
     busy: busy.value,
     loading: loading.value,
     loadFailed: loadError.value != null,
+    editing: editing.value && canWrite(),
     topLevel,
     canAct,
     edit: edit.value,
     resetKey: resetKey.value,
+    onSetEditing: setEditing,
     onMove: (move, source) => {
       void moveTeam(move, source)
     },
@@ -567,7 +621,9 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
     onRemove: (teamNo) => {
       void removeTeam(teamNo)
     },
-    onEditStart: startEdit,
+    onEditStart: (target) => {
+      if (isEditing()) startEdit(target)
+    },
     onEditInput: inputEdit,
     onEditCommit: (source) => {
       void commitEdit(source)
@@ -588,16 +644,11 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
         moveOpen.value = open
       },
       teamName: node?.teamName ?? '',
-      targets:
-        teamNo == null || node == null
-          ? []
-          : moveTargets(nodes.value, teamNo, {
-              topLevel,
-              canReceive: (target) => canAct(target, 'addChild'),
-            }),
+      targets: teamNo == null || node == null ? [] : destinationsOf(teamNo),
+      current: teamNo == null || node == null || !moveOpen.value ? null : placementOf(teamNo),
       submitting: flow.submitting.value,
-      onConfirm: (parentTeamNo) => {
-        void confirmReparent(parentTeamNo)
+      onConfirm: (placement) => {
+        void confirmMove(placement)
       },
     }
   })
@@ -612,10 +663,14 @@ export function useTeamTree(options: UseTeamTreeOptions): TeamTreeController {
     reload,
     selected,
     selectedRow,
+    editing,
     submitting: flow.submitting,
     tree,
     moveDialog,
     confirmDialog: flow.confirmDialog,
-    startCreate: (parentTeamNo) => startEdit({ kind: 'create', parentTeamNo }),
+    startCreate: (parentTeamNo) => {
+      // 노드 안 입력칸은 편집 모드의 일이다 — 입력칸이 열렸을 때만 켠다(§4-3 #3)
+      if (startEdit({ kind: 'create', parentTeamNo })) editing.value = true
+    },
   }
 }

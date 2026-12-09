@@ -9,6 +9,13 @@ export { default as CardLayout } from './components/ui/CardLayout.vue'
 export { default as PanelLayout } from './components/ui/PanelLayout.vue'
 export { default as ColumnLayout } from './components/ui/ColumnLayout.vue'
 export { default as ColumnPane } from './components/ui/ColumnPane.vue'
+export { default as CompactBackBar } from './components/ui/CompactBackBar.vue'
+export { useCompact, type CompactBreakpoint } from './composables/useCompact.js'
+export {
+  useCompactPane,
+  type CompactPaneOptions,
+  type CompactPaneController,
+} from './composables/useCompactPane.js'
 
 // ── 공용 다이얼로그 · 필드 ─────────────────────────────────────────────
 export { default as BaseDialog } from './components/common/BaseDialog.vue'
@@ -201,6 +208,10 @@ export { default as PasswordChangeForm } from './components/password/PasswordCha
 // ── 조직 ──────────────────────────────────────────────────────────────
 export { default as TeamTree } from './components/team/TeamTree.vue'
 export { default as TeamMoveDialog } from './components/team/TeamMoveDialog.vue'
+export {
+  DEFAULT_TEAM_MOVE_DIALOG_MESSAGES,
+  type TeamMoveDialogMessages,
+} from './components/team/team-move-dialog.js'
 export {
   DEFAULT_TEAM_TREE_MESSAGES,
   type TeamAction,
