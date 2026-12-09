@@ -388,6 +388,31 @@ describe('TeamTree — ⋮ 메뉴', () => {
     await flushPromises()
     expect(document.activeElement?.getAttribute('aria-label')).toBe('「판교지점」 메뉴')
   })
+
+  it.each([
+    ['누르면', (el: HTMLElement) => el.dispatchEvent(new Event('pointerdown', { bubbles: true }))],
+    [
+      '키를 치면',
+      (el: HTMLElement) =>
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })),
+    ],
+  ])(
+    '🔴 위로 뒤 재조회가 오지 않은 채(실패) 트리를 다시 %s 그 포커스 약속을 잊는다 — 나중 재조회가 포커스를 끌어가지 않는다(최종 리뷰)',
+    async (_how, act) => {
+      await setup()
+      await openMenu('판교지점')
+      menuItem('위로 이동')!.click()
+      await flushPromises()
+      // 재조회가 실패해 nodes 가 그대로다 — 사람이 다른 팀으로 넘어간다
+      const other = button('「분당지점」 메뉴')!
+      act(other)
+      other.focus()
+      // 한참 뒤 다른 쓰기의 재조회
+      await wrapper!.setProps({ nodes: MOVED() })
+      await flushPromises()
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('「분당지점」 메뉴')
+    },
+  )
 })
 
 describe('TeamTree — ↑↓ 단추(showOrderButtons)', () => {
@@ -928,6 +953,15 @@ describe('TeamTree — 휴지통', () => {
 
   it('지울 수 있는 팀이 하나도 없으면 휴지통이 없다', async () => {
     await setup({ canAct: (_node: AdminTeamNode, action: string) => action !== 'remove' })
+    expect(trash()).toBeUndefined()
+  })
+
+  it('끌 수 있으면서 지울 수 있는 팀이 없으면 휴지통이 없다 — 지울 팀은 끌어 올 수 없고, 끌 팀은 지울 수 없다(최종 리뷰)', async () => {
+    // 지울 수 있는 팀(판교)은 옮길 수 없고, 나머지는 옮길 수 있지만 지울 수 없다
+    await setup({
+      canAct: (node: AdminTeamNode, action: string) =>
+        node.teamNo === 5n ? action !== 'move' : action !== 'remove',
+    })
     expect(trash()).toBeUndefined()
   })
 

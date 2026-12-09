@@ -301,7 +301,10 @@
     items.value = next
   }
 
-  /** 위로 · 아래로 직후 — 재조회가 오면 포커스를 그 팀의 단추로 돌려준다(K1 · R8) */
+  /**
+   * 위로 · 아래로 직후 — 재조회가 오면 포커스를 그 팀의 단추로 돌려준다(K1 · R8). 🔴 트리를 다시 누르거나 키를 치면
+   * 잊는다(`onPress` · `onKeydownCapture`) — 재조회가 실패해 남은 약속이 한참 뒤 다른 재조회에서 포커스를 끌어가지 않게(최종 리뷰)
+   */
   let pendingFocus: { teamNo: bigint; via: 'menu' | 'up' | 'down' } | null = null
 
   /**
@@ -460,11 +463,12 @@
 
   /**
    * 🔴 누르기마다 지난 끄기를 잊는다 — 조상 캡처라 he-tree 의 mousedown 보다 먼저 돈다. 끌 수 없는 행 · 빈 곳을 눌렀을 때
-   *    `before-drag-start` 가 안 와도 앞서 누른 행이 남지 않는다.
+   *    `before-drag-start` 가 안 와도 앞서 누른 행이 남지 않는다. 지난 포커스 약속(`pendingFocus`)도 잊는다.
    */
   function onPress(): void {
     dragging = null
     dragStarted = false
+    pendingFocus = null
   }
 
   const eachDraggable = (stat: HeStat): boolean =>
@@ -479,14 +483,14 @@
 
   const rootDroppable = (): boolean => props.topLevel || dragging?.parentTeamNo === null
 
-  /** 지울 수 있는 팀이 하나라도 있는가 — 없으면 휴지통을 그리지 않는다 */
-  const anyRemovable = computed(() =>
-    [...nodeByNo.value.values()].some((node) => allowed(node, 'remove')),
+  /** 휴지통에 놓을 수 있는 팀(끌 수 있고 지울 수 있는)이 하나라도 있는가 — 없으면 휴지통을 그리지 않는다(최종 리뷰) */
+  const anyTrashable = computed(() =>
+    [...nodeByNo.value.values()].some((node) => allowed(node, 'move') && allowed(node, 'remove')),
   )
   /** 좁은 화면 — 휴지통을 그리지 않는다(§4-2-1 #9) */
   const compact = injectCompact()
   const showTrash = computed(
-    () => props.editing && props.draggable && !compact.value && anyRemovable.value,
+    () => props.editing && props.draggable && !compact.value && anyTrashable.value,
   )
 
   const draggedNode = (): AdminTeamNode | null =>
@@ -523,6 +527,7 @@
    *    he-tree 의 Alt+화살표 이동은 드래그가 켜졌을 때만 동작한다 — 꺼져 있으면 브라우저의 Alt+←/→(뒤로 · 앞으로)를 막지 않는다.
    */
   function onKeydownCapture(event: KeyboardEvent): void {
+    pendingFocus = null
     if (!dragOn.value) return
     if (!event.altKey || !event.key.startsWith('Arrow')) return
     if ((event.target as HTMLElement | null)?.closest('input') != null) return
@@ -691,9 +696,10 @@
                     />
                   </template>
                   <VList density="compact">
+                    <!-- 키는 아이콘 — 킷이 정해 겹치지 않는다(문구는 `messages` 로 같아질 수 있다 · 최종 리뷰) -->
                     <VListItem
                       v-for="entry in menuOf(item.team)"
-                      :key="entry.title"
+                      :key="entry.icon"
                       :base-color="entry.danger ? 'error' : undefined"
                       :disabled="entry.disabled"
                       :prepend-icon="entry.icon"
