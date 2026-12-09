@@ -2,6 +2,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, type Component } from 'vue'
+import { VTextField } from 'vuetify/components'
 import { ApiError } from '../../api/error.js'
 import {
   buttonByText,
@@ -10,10 +11,16 @@ import {
   vuetify,
 } from '../../test/setup.js'
 import TeamUserList from './TeamUserList.vue'
-import type { TeamUserPage, TeamUserQuery, TeamUserRow } from './team-user-list.js'
+import {
+  DEFAULT_TEAM_USER_LIST_MESSAGES,
+  type TeamUserPage,
+  type TeamUserQuery,
+  type TeamUserRow,
+} from './team-user-list.js'
 
-// 정본: hangang-home apps/admin/src/components/org/team-user-list.render.test.ts(팀 없으면 조회 안 함 · ID 검색은 제출 때만 ·
-//       하위 팀 포함 · 팀 바뀌면 선택 해제 · 실패 문구 · reload · 응답 경합)에 쪽 나눔(3d ⑧)을 더했다.
+// 정본: hangang-home apps/admin/src/components/org/team-user-list.render.test.ts(팀 없으면 조회 안 함 · 하위 팀 포함 ·
+//       팀 바뀌면 선택 해제 · 실패 문구 · reload · 응답 경합)에 쪽 나눔(3d ⑧)을 더했다.
+//       + 축 UX 스펙 §7-1 — 치는 대로 검색(A12) · 하위 포함 기본 켜짐 · 기본 행(부제 · 역할) · pick.
 
 installVisualViewport()
 
@@ -100,15 +107,16 @@ describe('TeamUserList — 조회 조건', () => {
     expect(document.querySelector<HTMLInputElement>('input[name="recursive"]')!.disabled).toBe(true)
   })
 
-  it('팀을 받으면 첫 쪽을 조회하고, 위에는 총계만 보인다', async () => {
+  it('팀을 받으면 첫 쪽을 조회한다 — 하위 팀 포함이 기본 켜짐, 위에는 총계만', async () => {
     const load = vi.fn(async () => page([member(1, '김민준', '팀장'), member(2, '이서연')], 2))
     await setup({ load })
     expect(lastQuery(load)).toStrictEqual({
       teamNo: 2n,
-      recursive: false,
+      recursive: true,
       page: 1,
       itemsPerPage: 100,
     })
+    expect(document.querySelector<HTMLInputElement>('input[name="recursive"]')!.checked).toBe(true)
     expect(rowNames()).toEqual(['김민준', '이서연'])
     expect(text()).toContain('user1')
     expect(text()).toContain('총 2명')
@@ -120,45 +128,118 @@ describe('TeamUserList — 조회 조건', () => {
     expect(lastQuery(load).itemsPerPage).toBe(20)
   })
 
-  it('하위 팀 포함을 켜면 recursive: true 로 첫 쪽부터 다시', async () => {
+  it('하위 팀 포함을 끄면 recursive: false 로 첫 쪽부터 다시', async () => {
     const load = vi.fn(async () => page([], 0))
     await setup({ load })
-    await wrapper!.find('input[name="recursive"]').setValue(true)
+    await wrapper!.find('input[name="recursive"]').setValue(false)
     await flushPromises()
-    expect(lastQuery(load)).toMatchObject({ recursive: true, page: 1 })
+    expect(lastQuery(load)).toMatchObject({ recursive: false, page: 1 })
   })
 
-  it('검색은 제출할 때만 — 비우고 제출하면 keyword 를 싣지 않는다', async () => {
+  it('검색 단추 · form 이 없다 — searchButton 문구도 없다', async () => {
+    await setup({ load: vi.fn(async () => page([], 0)) })
+    expect(document.querySelector('.team-user-list form')).toBeNull()
+    expect(buttonByText('검색')).toBeUndefined()
+    expect(DEFAULT_TEAM_USER_LIST_MESSAGES).not.toHaveProperty('searchButton')
+  })
+})
+
+describe('TeamUserList — 치는 대로 검색(A12)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+
+  afterEach(() => {
+    // 가짜 타이머가 살아 있을 때 내린다 — 언마운트가 걷는 타이머가 가짜 타이머다
+    wrapper?.unmount()
+    wrapper = null
+    vi.useRealTimers()
+  })
+
+  const type = (value: string) => wrapper!.find('input[name="userId"]').setValue(value)
+  const wait = async (ms: number) => {
+    vi.advanceTimersByTime(ms)
+    await flushPromises()
+  }
+  function pressEnter(isComposing = false) {
+    document.querySelector('input[name="userId"]')!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+        isComposing,
+      }),
+    )
+  }
+
+  it('치고 300ms 멈추면 첫 쪽부터 다시 — 그 전엔 부르지 않는다', async () => {
     const load = vi.fn(async () => page([], 0))
     await setup({ load })
-    await wrapper!.find('input[name="userId"]').setValue('user1')
+    await type('kim')
+    await wait(299)
     expect(load).toHaveBeenCalledTimes(1)
-    await wrapper!.find('form').trigger('submit')
+    await wait(1)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(lastQuery(load)).toMatchObject({ keyword: 'kim', page: 1 })
+  })
+
+  it('더 치면 지연을 다시 잰다', async () => {
+    const load = vi.fn(async () => page([], 0))
+    await setup({ load })
+    await type('k')
+    await wait(200)
+    await type('ki')
+    await wait(200)
+    expect(load).toHaveBeenCalledTimes(1)
+    await wait(100)
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(lastQuery(load).keyword).toBe('ki')
+  })
+
+  it('Enter 는 바로 — 한글 조합 중 Enter 는 무시한다', async () => {
+    const load = vi.fn(async () => page([], 0))
+    await setup({ load })
+    await type('김')
+    pressEnter(true)
     await flushPromises()
-    expect(lastQuery(load).keyword).toBe('user1')
-    await wrapper!.find('input[name="userId"]').setValue('')
-    await wrapper!.find('form').trigger('submit')
+    expect(load).toHaveBeenCalledTimes(1)
+    pressEnter()
     await flushPromises()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(lastQuery(load).keyword).toBe('김')
+    await wait(300)
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('✕ 로 비우면 바로 — keyword 를 싣지 않는다', async () => {
+    const load = vi.fn(async () => page([], 0))
+    await setup({ load })
+    await type('kim')
+    await wait(300)
+    expect(load).toHaveBeenCalledTimes(2)
+    // clearable 의 ✕ 는 null 을 낸다
+    wrapper!.findComponent(VTextField).vm.$emit('update:modelValue', null)
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(3)
     expect(lastQuery(load)).not.toHaveProperty('keyword')
   })
 
-  it('🔴 칸에 쳐 두고 제출 안 한 글자는 쓰지 않는다', async () => {
+  it('앞뒤 공백만 다르면 다시 부르지 않는다', async () => {
     const load = vi.fn(async () => page([], 0))
     await setup({ load })
-    await wrapper!.find('input[name="userId"]').setValue('kim')
-    await wrapper!.find('form').trigger('submit')
-    await wrapper!.find('input[name="userId"]').setValue('lee')
-    await wrapper!.find('input[name="recursive"]').setValue(true)
+    await type('kim')
+    await wait(300)
+    await type(' kim ')
+    await wait(300)
+    pressEnter()
     await flushPromises()
-    expect(lastQuery(load).keyword).toBe('kim')
+    expect(load).toHaveBeenCalledTimes(2)
   })
 
-  it('팀을 바꿔도 하위 팀 포함 · 적용된 검색어는 남는다', async () => {
+  it('🔴 팀이 바뀌면 남은 지연을 걷고 보이는 글자로 — 하위 팀 포함도 남는다', async () => {
     const load = vi.fn(async () => page([], 0))
     await setup({ load })
-    await wrapper!.find('input[name="recursive"]').setValue(true)
-    await wrapper!.find('input[name="userId"]').setValue('kim')
-    await wrapper!.find('form').trigger('submit')
+    await type('kim')
     await wrapper!.setProps({ teamNo: 3n })
     await flushPromises()
     expect(lastQuery(load)).toStrictEqual({
@@ -168,6 +249,54 @@ describe('TeamUserList — 조회 조건', () => {
       page: 1,
       itemsPerPage: 100,
     })
+    await wait(300)
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('하위 팀 포함을 바꿔도 같다', async () => {
+    const load = vi.fn(async () => page([], 0))
+    await setup({ load })
+    await type('lee')
+    await wrapper!.find('input[name="recursive"]').setValue(false)
+    await flushPromises()
+    expect(lastQuery(load)).toMatchObject({ recursive: false, keyword: 'lee' })
+    await wait(300)
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('팀이 없으면 쳐도 부르지 않고, 팀을 고르면 그 글자로', async () => {
+    const load = vi.fn(async () => page([], 0))
+    await setup({ teamNo: null, load })
+    await type('kim')
+    await wait(300)
+    expect(load).not.toHaveBeenCalled()
+    await wrapper!.setProps({ teamNo: 2n })
+    await flushPromises()
+    expect(lastQuery(load)).toMatchObject({ teamNo: 2n, keyword: 'kim' })
+  })
+
+  it('🔴 검색 전에 보낸 늦은 응답은 버린다', async () => {
+    const first = deferred<TeamUserPage<Member>>()
+    const load = vi.fn((q: TeamUserQuery) =>
+      q.keyword == null ? first.promise : Promise.resolve(page([member(1, '김민준')], 1)),
+    )
+    await setup({ load })
+    await type('kim')
+    await wait(300)
+    expect(rowNames()).toEqual(['김민준'])
+    first.resolve(page([member(2, '이서연')], 1))
+    await flushPromises()
+    expect(rowNames()).toEqual(['김민준'])
+  })
+
+  it('언마운트하면 남은 지연을 걷는다', async () => {
+    const load = vi.fn(async () => page([], 0))
+    await setup({ load })
+    await type('kim')
+    wrapper!.unmount()
+    wrapper = null
+    await wait(300)
+    expect(load).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -221,6 +350,65 @@ describe('TeamUserList — 고르기 · 슬롯', () => {
     expect([...document.querySelectorAll('.custom')].map((e) => e.textContent)).toEqual([
       '김민준 · 팀장',
     ])
+  })
+
+  const subtitles = () =>
+    [...document.querySelectorAll('.v-list-item-subtitle')].map((e) => (e.textContent ?? '').trim())
+  const roles = () =>
+    [...document.querySelectorAll('.team-user-list__role')].map((e) => (e.textContent ?? '').trim())
+
+  it('기본 행 — 이름 · 부제 「아이디 · 팀 이름」(하위 팀 포함일 때) · 오른쪽 역할', async () => {
+    const load = vi.fn(async () =>
+      page([{ ...member(1, '김민준', '팀장'), teamName: '강남지점' }, member(2, '이서연')], 2),
+    )
+    await setup({ load })
+    expect(rowNames()).toEqual(['김민준', '이서연'])
+    expect(subtitles()).toEqual(['user1 · 강남지점', 'user2'])
+    expect(roles()).toEqual(['팀장', '사원'])
+  })
+
+  it('하위 팀 포함을 끄면 부제는 아이디만', async () => {
+    const load = vi.fn(async () =>
+      page([{ ...member(1, '김민준', '팀장'), teamName: '강남지점' }], 1),
+    )
+    await setup({ load })
+    await wrapper!.find('input[name="recursive"]').setValue(false)
+    await flushPromises()
+    expect(subtitles()).toEqual(['user1'])
+  })
+
+  it('roleName 이 없으면 역할 칸이 없다', async () => {
+    const load = vi.fn(async () => ({
+      items: [{ userNo: 3n, userId: 'user3', userName: '박지훈' }],
+      total: 1,
+    }))
+    await setup({ load })
+    expect(subtitles()).toEqual(['user3'])
+    expect(roles()).toEqual([])
+  })
+
+  it('🔴 #item 슬롯은 행 안쪽 전체(역할 포함)를 덮는다 — 역할이 두 번 보이지 않게', async () => {
+    const load = vi.fn(async () => page([member(1, '김민준', '팀장')], 1))
+    await setup(
+      { load },
+      { item: ({ item }: { item: Member }) => h('span', { class: 'custom' }, item.userName) },
+    )
+    expect(roles()).toEqual([])
+    expect(subtitles()).toEqual([])
+  })
+
+  it('pick — 누를 때마다(같은 사람을 다시 눌러도)', async () => {
+    const load = vi.fn(async () => page([member(1, '김민준'), member(2, '이서연')], 2))
+    await setup({ load })
+    const row = () =>
+      [...document.querySelectorAll<HTMLElement>('.v-list-item')].find((e) =>
+        (e.textContent ?? '').includes('이서연'),
+      )!
+    row().click()
+    await flushPromises()
+    row().click()
+    await flushPromises()
+    expect(wrapper!.emitted('pick')).toEqual([[2n], [2n]])
   })
 })
 

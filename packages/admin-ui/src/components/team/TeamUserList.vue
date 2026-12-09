@@ -3,12 +3,12 @@
   import {
     VAlert,
     VBtn,
-    VCheckbox,
     VList,
     VListItem,
     VListItemSubtitle,
     VListItemTitle,
     VProgressLinear,
+    VSwitch,
     VTextField,
   } from 'vuetify/components'
   import { ApiError } from '../../api/error.js'
@@ -24,16 +24,17 @@
 
   // 팀 화면 2열 — 트리에서 고른 팀의 인원 목록. 읽기 전용 선택기다(편집 진입점은 3열 하나 — hangang).
   //
-  // 정본: hangang-home apps/admin/src/components/org/TeamUserList.vue
+  // 정본: ssworks-axion-admin packages/frontend/src/components/team/TeamMemberList.vue(검색 칸 아래 스위치 · 기본 켜짐 ·
+  //       돋보기 · ✕ · 부제 「아이디 · 팀 이름」 · 오른쪽 역할 · pick — 2026-12-09 사용자 결정: 팀 UX 정본은 axion)
+  //       + hangang-home apps/admin/src/components/org/TeamUserList.vue(조회 어댑터 경계 · 응답 경합 · 팀 없으면 조회 안 함)
   // 바꾼 점:
-  //  - API 직접 호출(`usersApi.list`)을 `load(query)` 어댑터로, 고정 행 모양을 `#item` 슬롯으로, "사용자 추가" 버튼을
-  //    `#bottom` 슬롯으로(3d ⑧ L1).
-  //  - 100명 절단 안내 대신 쪽 나눔 — 목록 끝의 "더 불러오기" 버튼이 화면에 들어오면 저절로 눌린다(스펙 D16). 위에는
-  //    총계만 보인다.
-  //  - 하위 팀 포함 · 팀이 바뀔 때 마지막으로 **제출한** 검색어를 쓴다 — hangang 은 칸에 쳐 두기만 한 글자가 섞여 나갔다.
+  //  - API 직접 호출을 `load(query)` 어댑터로, 고정 행 모양을 `#item` 슬롯으로, "사용자 추가" 버튼을 `#bottom` 슬롯으로(3d ⑧ L1).
+  //  - axion 은 받은 100명을 화면에서 걸렀다 — 서버 검색으로 바꿨다(쪽 나눔과 맞게). 칸에 **보이는** 글자로 300ms 멈추면 ·
+  //    Enter · ✕ 에 첫 쪽부터 다시 부른다(축 UX 스펙 A12). 검색 단추 · form 은 없다.
+  //  - 100명 절단 안내 대신 쪽 나눔 — 목록 끝의 "더 불러오기" 버튼이 화면에 들어오면 저절로 눌린다(3d D16).
   //
-  // 🔴 응답 경합 — 첫 쪽 · 다음 쪽 · reload 가 같은 순번을 탄다. 팀을 빨리 바꾸면 먼저 보낸 느린 응답이 나중 팀의 목록을
-  //    덮거나 끝에 붙는다(hangang).
+  // 🔴 응답 경합 — 첫 쪽 · 다음 쪽 · reload · 검색이 같은 순번을 탄다. 팀을 빨리 바꾸면 먼저 보낸 느린 응답이 나중 팀의
+  //    목록을 덮거나 끝에 붙는다(hangang).
   // 🔴 `recursive` 는 `teamNo` 와 짝이다 — 단독이면 서버가 둘 다 안 건다. 그래서 팀이 없으면 조회하지 않는다(hangang).
 
   const props = withDefaults(
@@ -49,7 +50,13 @@
 
   const selected = defineModel<bigint | null>({ default: null })
 
+  const emit = defineEmits<{
+    /** 사람을 누를 때마다(같은 사람을 다시 눌러도) — 좁은 화면 칸 넘기기용 */
+    pick: [userNo: bigint]
+  }>()
+
   defineSlots<{
+    /** 🔴 행 안쪽 전체(기본 행의 역할 포함)를 덮는다 */
     item?(props: { item: R; selected: boolean }): unknown
     bottom?(): unknown
   }>()
@@ -59,10 +66,15 @@
     ...props.messages,
   }))
 
-  const keywordInput = ref('')
-  /** 🔴 마지막으로 제출한 검색어 — 칸에 쳐 두고 제출 안 한 글자는 쓰지 않는다 */
+  /** 멈춘 뒤 부르기까지 — axion 에는 없다(화면 거르기). 서버 검색이라 한 글자마다 부르지 않게 */
+  const SEARCH_DELAY_MS = 300
+
+  /** 칸에 보이는 글자. clearable 의 ✕ 는 null 을 낸다 */
+  const keywordInput = ref<string | null>('')
+  /** 🔴 지금 목록을 부른 검색어 — 칸의 글자는 멈추거나 Enter · ✕ 에 여기로 옮긴다(A12) */
   const applied = ref('')
-  const recursive = ref(false)
+  /** 하위 팀 포함 — 기본 켜짐(axion · 축 UX 스펙 U1) */
+  const recursive = ref(true)
   const items = shallowRef<R[]>([])
   const total = ref(0)
   const page = ref(0)
@@ -73,6 +85,7 @@
   /** 다음 쪽 실패 — 다시 시도를 누를 때까지 자동 불러오기를 멈춘다(실패 → 다시 보임 → 또 실패의 반복을 막는다) */
   const moreFailed = ref(false)
   let seq = 0
+  let searchTimer: ReturnType<typeof setTimeout> | null = null
 
   function query(nextPage: number, teamNo: bigint): TeamUserQuery {
     const result: TeamUserQuery = {
@@ -171,15 +184,52 @@
     void loadMore()
   }
 
-  function onSearch(): void {
-    if (props.teamNo == null || loading.value) return
-    applied.value = keywordInput.value.trim()
-    void loadFirst()
+  // ── 검색(A12) ─────────────────────────────────────────────────────
+
+  const visibleKeyword = (): string => (keywordInput.value ?? '').trim()
+
+  function clearSearchTimer(): void {
+    if (searchTimer != null) clearTimeout(searchTimer)
+    searchTimer = null
+  }
+
+  /** 보이는 글자로 바로 — 같은 글자면 다시 부르지 않는다 */
+  function searchNow(): void {
+    clearSearchTimer()
+    const next = visibleKeyword()
+    if (next === applied.value) return
+    applied.value = next
+    if (props.teamNo != null) void loadFirst()
+  }
+
+  function onKeywordInput(value: string | null): void {
+    keywordInput.value = value
+    clearSearchTimer()
+    // ✕ · 다 지움은 바로, 치는 중이면 멈출 때까지. 한글 조합 중에도 입력마다 지연을 다시 건다 — 따로 막지 않는다
+    if (visibleKeyword() === '') searchNow()
+    else searchTimer = setTimeout(searchNow, SEARCH_DELAY_MS)
+  }
+
+  function onEnter(event: KeyboardEvent): void {
+    // 한글 조합을 끝내는 Enter — 조합 중 입력이 이미 지연을 걸었다
+    if (event.isComposing) return
+    searchNow()
+  }
+
+  /** 팀 · 하위 포함이 바뀔 때 — 남은 지연을 걷고 보이는 글자로(부르기는 그 watch 가 한다) */
+  function syncKeyword(): void {
+    clearSearchTimer()
+    applied.value = visibleKeyword()
   }
 
   function select(row: R): void {
     selected.value = row.userNo
+    emit('pick', row.userNo)
   }
+
+  /** 기본 행 부제 — 하위 팀 포함이면 어느 팀 사람인지 함께 */
+  const subtitleOf = (row: R): string =>
+    recursive.value && row.teamName ? `${row.userId} · ${row.teamName}` : row.userId
 
   watch(
     () => props.teamNo,
@@ -193,12 +243,14 @@
         total.value = 0
         page.value = 0
       }
+      syncKeyword()
       void loadFirst()
     },
     { immediate: true },
   )
 
   watch(recursive, () => {
+    syncKeyword()
     void loadFirst()
   })
 
@@ -233,6 +285,7 @@
   )
 
   onBeforeUnmount(() => {
+    clearSearchTimer()
     observer?.disconnect()
     observer = null
   })
@@ -244,22 +297,22 @@
   <PanelLayout class="team-user-list" scrollable>
     <template #top>
       <div class="team-user-list__top">
-        <form class="team-user-list__search" @submit.prevent="onSearch">
-          <VTextField
-            v-model="keywordInput"
-            autocomplete="off"
-            density="compact"
-            hide-details
-            :label="text.searchLabel"
-            name="userId"
-            variant="outlined"
-          />
-          <VBtn :disabled="loading || teamNo == null" :loading="loading" type="submit">
-            {{ text.searchButton }}
-          </VBtn>
-        </form>
-        <VCheckbox
+        <VTextField
+          autocomplete="off"
+          clearable
+          density="compact"
+          hide-details
+          :label="text.searchLabel"
+          :model-value="keywordInput"
+          name="userId"
+          prepend-inner-icon="mdi-magnify"
+          variant="outlined"
+          @keydown.enter="onEnter"
+          @update:model-value="onKeywordInput"
+        />
+        <VSwitch
           v-model="recursive"
+          color="primary"
           density="compact"
           :disabled="teamNo == null"
           hide-details
@@ -292,11 +345,18 @@
           v-for="row in items"
           :key="String(row.userNo)"
           :active="row.userNo === selected"
+          color="primary"
           @click="select(row)"
         >
           <slot name="item" :item="row" :selected="row.userNo === selected">
-            <VListItemTitle>{{ row.userName }}</VListItemTitle>
-            <VListItemSubtitle>{{ row.userId }}</VListItemSubtitle>
+            <!-- 🔴 역할은 #append 가 아니라 여기(슬롯 대체 내용) — #item 을 주면 역할까지 덮여 두 번 보이지 않는다 -->
+            <div class="team-user-list__row">
+              <div class="team-user-list__who">
+                <VListItemTitle>{{ row.userName }}</VListItemTitle>
+                <VListItemSubtitle>{{ subtitleOf(row) }}</VListItemSubtitle>
+              </div>
+              <span v-if="row.roleName" class="team-user-list__role">{{ row.roleName }}</span>
+            </div>
           </slot>
         </VListItem>
       </VList>
@@ -329,14 +389,8 @@
 <style scoped>
   .team-user-list__top {
     display: grid;
-    gap: 8px;
+    gap: 4px;
     padding: 12px 12px 8px;
-  }
-
-  .team-user-list__search {
-    display: flex;
-    gap: 8px;
-    align-items: center;
   }
 
   .team-user-list__total {
@@ -362,6 +416,24 @@
   .team-user-list__list {
     flex: none;
     overflow: visible;
+  }
+
+  /* 기본 행 — axion TeamMemberList: 이름 · 부제 왼쪽, 역할 오른쪽 작은 글자 */
+  .team-user-list__row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .team-user-list__who {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .team-user-list__role {
+    flex: none;
+    font-size: 0.75rem;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
   }
 
   .team-user-list__more {
