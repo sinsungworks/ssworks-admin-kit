@@ -31,7 +31,6 @@ packages/admin-server/src/
   ip-access/ip-access.module.ts   O4 — IP_REACHABLE_SUPER_ADMIN 제공 · export
   tokens.ts                       O4
   roles/roles.service.ts · users/users.service.ts   O4 — 받는 토큰
-  test-support/ip-access.ts       ipAccessConfig 가 옵션을 받는다
 packages/admin-server/README.md   IP 접근 제어 · 사용자 · 계정 절
 docs/01-phase0.md                 ipAccess 옵션 행
 CLAUDE.md                         admin-server 규약의 IP 줄
@@ -51,3 +50,9 @@ CLAUDE.md                         admin-server 규약의 IP 줄
 - 새 꺼짐 시험(o1 · o1′ · o2 · o2′ · o3)이 무는지 — IP 서비스 갈래와 모듈 토큰을 옛 동작(늘 켜짐)으로 바꿔 돌리면 다섯 모두 실패했다.
 - 자기 잠금이 꺼짐에서도 그대로인지를 서비스 시험 하나로 더했다(`ip-access.survival.db.test.ts`).
 - HANDOFF 는 고치지 않았다 — 팀 관리 UX 브랜치(같은 0.16.0)가 같은 절을 고친다. 진행 표(CLAUDE.md · `01-phase0.md` §8)에만 적었다.
+- §3 의 `test-support/ip-access.ts` 줄은 뺐다 — `ipAccessConfig` 는 이미 `ipAccess` 를 받았다(확장 범위 때).
+- 최종 리뷰 반영:
+  - (I1) 기본값이 꺼짐으로 바뀌자 레이스 파일의 r1a(스냅샷 ON · OFF) · r3 이 꺼짐 갈래만 돌아, 켜짐 갈래의 잠금 단계(`lockScopeRef` 가 셈 앞)를 아무도 재지 않았다. 둘 다 `SURVIVAL_MODES` 로 두 갈래를 돈다 — `create` 의 `lockScopeRef` 를 `write` 로 옮기면 12.3 에서 켜짐 갈래 r1a · r3 이 실패하는 것을 확인했다.
+  - 낡은 주석(`super-admin.ts` 머리 · `SurvivalCount` · `ip-access.module.ts` 머리)을 옵션 · `IP_REACHABLE_SUPER_ADMIN` 기준으로 고치고, `AdminServerOptions.ipAccess` JSDoc 에 새 키를 적었다.
+  - changeset — 꺼진 동안의 확인 수단(미리보기 `becomesLocked`)과 `lastSuperAdmin` 문구 덮기(`messages.accounts.lastSuperAdmin`)를 적었다.
+  - 배선 시험 — o3 이 o2′ 의 상태에 기대지 않게 U 의 역할을 직접 비우고, IP 쓰기의 옵션 → 해석 설정 → 갈래를 HTTP 로도 잰다(켠 앱 user 규칙 409 · 끈 앱 201).

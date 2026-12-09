@@ -60,6 +60,9 @@ export interface AdminServerOptions {
    * `{ extraScopes: [{ type: 'shippingToken', target: { lock, names } }] }`. 🔴 이름 규칙 밖 · 코어 이름과 겹침 · 훅 없음 ·
    * 모르는 키(권한 키 포함)는 `AdminIpAccessModule` 이 기동에서 멈춘다. 없으면 지금과 같다. 쓰는 쪽 판정은
    * `AdminIpExtraScopeService`. 확장 범위 규칙도 슬롯 `ipAccess.read` · `ipAccess.manage` 가 다룬다.
+   * `requireReachableSuperAdmin`(기본 `false` — 2026-12-09 옵션 스펙 O1): 켜면 전권자 잔존 셈이 IP 를 안다 — 재직 전권자
+   * 중 적용 층이 global(user · team 규칙에 안 묶인) 사람이 하나는 남아야 IP 쓰기 · 역할 · 사용자 쓰기가 된다(409). 예:
+   * `{ requireReachableSuperAdmin: true }`. 꺼져도 IP 쓰기의 자기 잠금(409)과 IP 밖 잔존(재직 ∧ `'*'`)은 그대로다.
    */
   ipAccess?: AdminIpAccessOptions
   /**

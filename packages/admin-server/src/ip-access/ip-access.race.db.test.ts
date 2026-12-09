@@ -20,7 +20,8 @@ import { AdminIpAccessService } from './ip-access.service.js'
 
 // 🔴 IP 쓰기의 잠금(2f-1 스펙 §5-3 · §5-4 · §5-5 · §9-2 r1~r3). 공개 서비스 메서드를 거친다 — 부품을 따로 부르면 순서 회귀를
 //    못 잡는다. 요청자는 일반 관리자라 잔존 셈은 늘 이미 0 이다(전권자 없음 — 잔존은 통과, 가드는 그대로 잡는다). 가드 행
-//    순서는 잔존 옵션(ipAccess.requireReachableSuperAdmin)과 무관해 가드 · r2 는 꺼짐 · 켜짐 둘 다 잰다.
+//    순서는 잔존 옵션(ipAccess.requireReachableSuperAdmin)과 무관하다 — IP 쓰기를 부르는 시험(가드 · r1a · r2 · r3)은 꺼짐 · 켜짐
+//    둘 다 잰다. 켜짐은 셈이 DML 앞에서 읽기 뷰를 열어 스냅샷 격리 1020 회귀를 잡는 갈래다.
 
 let t: TestDatabase
 let a: SeededUser
@@ -114,33 +115,36 @@ describe.each([
   ['ON', true],
   ['OFF', false],
 ] as const)('스냅샷 격리 %s', (label, snapshot) => {
-  it('🔴 (r1a) 팀 삭제가 팀 행을 먼저 쥠 → 그 팀 규칙 만들기가 기다렸다 400 scopeRefNo(1020 없음)', async () => {
-    const team = await seedTeam(t.db, `race-r1a-${label}`)
-    const db = await snapshotKysely(t, snapshot)
-    try {
-      const result = await whileHeld(
-        t,
-        async (connection: Connection) => {
-          await holdGuard('teamTree')(connection)
-          await connection.query('select team_no from teams where team_no = ? for update', [team])
-          await connection.query('delete from teams where team_no = ?', [team])
-        },
-        () =>
-          service(db).create(
-            { scopeType: 'team', scopeRefNo: team, cidr: '10.0.0.0/8' },
-            principal(a),
-            A_IP,
-          ),
-        { expectWait: true },
-      )
-      expect(result.ok).toBe(false)
-      if (result.ok) return
-      expect(codeOf(result.error)).toBe(CommonErrorCodes.ERR_COMMON_VALIDATION)
-      expect((result.error as BusinessError).message).toBe(IP_ACCESS_MESSAGES.noScopeTeam)
-    } finally {
-      await db.destroy()
-    }
-  })
+  it.each(SURVIVAL_MODES)(
+    '🔴 (r1a) 팀 삭제가 팀 행을 먼저 쥠 → 그 팀 규칙 만들기가 기다렸다 400 scopeRefNo(1020 없음 · %s)',
+    async (_mode, reachable) => {
+      const team = await seedTeam(t.db, `race-r1a-${label}-${reachable ? 'on' : 'off'}`)
+      const db = await snapshotKysely(t, snapshot)
+      try {
+        const result = await whileHeld(
+          t,
+          async (connection: Connection) => {
+            await holdGuard('teamTree')(connection)
+            await connection.query('select team_no from teams where team_no = ? for update', [team])
+            await connection.query('delete from teams where team_no = ?', [team])
+          },
+          () =>
+            service(db, reachable).create(
+              { scopeType: 'team', scopeRefNo: team, cidr: '10.0.0.0/8' },
+              principal(a),
+              A_IP,
+            ),
+          { expectWait: true },
+        )
+        expect(result.ok).toBe(false)
+        if (result.ok) return
+        expect(codeOf(result.error)).toBe(CommonErrorCodes.ERR_COMMON_VALIDATION)
+        expect((result.error as BusinessError).message).toBe(IP_ACCESS_MESSAGES.noScopeTeam)
+      } finally {
+        await db.destroy()
+      }
+    },
+  )
 
   it('🔴 (r1b) 규칙 쓰기가 팀 행을 먼저 쥠 → 팀 삭제가 기다렸다 그 규칙을 세어 409', async () => {
     const team = await seedTeam(t.db, `race-r1b-${label}`)
@@ -197,34 +201,38 @@ describe.each(SURVIVAL_MODES)('🔴 (r2) IP 쓰기끼리 가드에서 줄을 선
   })
 })
 
-describe('🔴 (r3) 스냅샷 격리 ON — 참조 잠금이 읽기 뷰보다 먼저다', () => {
-  it('대상 사용자의 로그인 실패가 행을 쥔 동안 그 사용자 규칙 만들기가 기다렸다 성공한다(1020 없음)', async () => {
-    const db = await snapshotKysely(t, true)
-    try {
-      const result = await whileHeld(
-        t,
-        async (connection: Connection) => {
-          await connection.query(
-            'select login_fail_count from users where user_no = ? for update',
-            [b.userNo],
-          )
-          await connection.query(
-            'update users set login_fail_count = login_fail_count + 1 where user_no = ?',
-            [b.userNo],
-          )
-        },
-        () =>
-          service(db).create(
-            { scopeType: 'user', scopeRefNo: b.userNo, cidr: '10.0.0.0/8' },
-            principal(a),
-            A_IP,
-          ),
-        { expectWait: true },
-      )
-      if (!result.ok) throw result.error
-      expect(result.value.item).toMatchObject({ scopeType: 'user', scopeRefNo: b.userNo })
-    } finally {
-      await db.destroy()
-    }
-  })
-})
+// 🔴 켜짐 갈래는 셈(비잠금)이 DML 앞에서 읽기 뷰를 연다 — 참조 잠금이 잠금 단계 밖으로 나가면 켜짐에서만 1020 이 난다(최종 리뷰 I1)
+describe.each(SURVIVAL_MODES)(
+  '🔴 (r3) 스냅샷 격리 ON — 참조 잠금이 읽기 뷰보다 먼저다(%s)',
+  (_mode, reachable) => {
+    it('대상 사용자의 로그인 실패가 행을 쥔 동안 그 사용자 규칙 만들기가 기다렸다 성공한다(1020 없음)', async () => {
+      const db = await snapshotKysely(t, true)
+      try {
+        const result = await whileHeld(
+          t,
+          async (connection: Connection) => {
+            await connection.query(
+              'select login_fail_count from users where user_no = ? for update',
+              [b.userNo],
+            )
+            await connection.query(
+              'update users set login_fail_count = login_fail_count + 1 where user_no = ?',
+              [b.userNo],
+            )
+          },
+          () =>
+            service(db, reachable).create(
+              { scopeType: 'user', scopeRefNo: b.userNo, cidr: '10.0.0.0/8' },
+              principal(a),
+              A_IP,
+            ),
+          { expectWait: true },
+        )
+        if (!result.ok) throw result.error
+        expect(result.value.item).toMatchObject({ scopeType: 'user', scopeRefNo: b.userNo })
+      } finally {
+        await db.destroy()
+      }
+    })
+  },
+)

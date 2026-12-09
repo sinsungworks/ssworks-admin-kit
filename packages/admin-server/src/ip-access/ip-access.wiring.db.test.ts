@@ -97,6 +97,22 @@ describe('잔존 토큰 → IP 를 아는 셈 (HTTP · 옵션 켬)', () => {
     expect(role.revision).toBe(0)
     expect(JSON.stringify(role.permissions)).toContain('*')
   })
+
+  it('🔴 IP 쓰기 — 도달 가능한 유일한 전권자를 user 규칙으로 묶으면 409, 규칙 행이 늘지 않는다(옵션 → 해석 설정 → 셈)', async () => {
+    const agent = await signInPinned()
+    const response = await agent
+      .post('/admin/ip-access')
+      .set('Content-Type', 'application/json')
+      .send(stringifyJSON({ scopeType: 'user', scopeRefNo: reachable.userNo, cidr: '10.0.0.0/8' }))
+    expectLastSuperAdmin(response)
+    const rows = await t.db
+      .selectFrom('ipAccessRules')
+      .select('ruleNo')
+      .where('scopeType', '=', 'user')
+      .where('scopeRefNo', '=', reachable.userNo)
+      .execute()
+    expect(rows).toEqual([])
+  })
 })
 
 describe('잔존 옵션 꺼짐(기본) — 토큰이 false 로 닿아 IP 를 모르는 셈 (HTTP · 2026-12-09 옵션 스펙 O2 ② · O4)', () => {
@@ -133,6 +149,21 @@ describe('잔존 옵션 꺼짐(기본) — 토큰이 false 로 닿아 IP 를 모
     return agent
   }
 
+  // 🔴 첫 케이스다 — U 가 아직 유일한 도달 가능 전권자일 때 재야 켠 갈래(409)와 갈린다. 만든 규칙은 지워 뒤 케이스에 물려주지 않는다
+  it('(o1 · HTTP) IP 쓰기 — 도달 가능한 유일한 전권자를 user 규칙으로 묶어도 201(옵션 → 해석 설정 → 가드만)', async () => {
+    const agent = await signIn()
+    const response = await agent
+      .post('/admin/ip-access')
+      .set('Content-Type', 'application/json')
+      .send(stringifyJSON({ scopeType: 'user', scopeRefNo: oReachable.userNo, cidr: '10.0.0.0/8' }))
+    expect(response.status).toBe(201)
+    await o.db
+      .deleteFrom('ipAccessRules')
+      .where('scopeType', '=', 'user')
+      .where('scopeRefNo', '=', oReachable.userNo)
+      .execute()
+  })
+
   it('🔴 (o2) 도달 가능한 유일한 전권자를 팀 규칙이 있는 팀으로 옮겨도 200 — 재직 ∧ * 는 둘이다', async () => {
     const team = await seedTeam(o.db, 'wire-off-team')
     await seedIpRule(o.db, { scopeType: 'team', scopeRefNo: team, cidr: '10.0.0.0/8' })
@@ -160,6 +191,12 @@ describe('잔존 옵션 꺼짐(기본) — 토큰이 false 로 닿아 IP 를 모
   })
 
   it('🔴 (o3) 꺼져도 IP 를 모르는 잔존은 그대로 — 마지막 재직 전권자의 역할에서 * 를 빼면 409', async () => {
+    // o2′ 가 만든 상태(U 의 역할에 * 없음)를 직접 맞춘다 — 이 케이스만 돌려도(-t) R 이 마지막 재직 전권자다
+    await o.db
+      .updateTable('roles')
+      .set({ permissions: JSON.stringify([]) })
+      .where('roleNo', '=', oURole)
+      .execute()
     const agent = await signIn()
     const response = await agent
       .patch(`/admin/roles/${oRRole}`)
